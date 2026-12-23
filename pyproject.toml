@@ -34,7 +34,7 @@ dependencies = [
 # and minor fixes still land. Dependabot proposes bumps; see
 # .github/dependabot.yml.
 dev = [
-    "pytest~=8.3",
+    "pytest>=8.3,<10.0",
     "pytest-cov~=6.0",
     "ruff~=0.8",
     "mypy~=1.14",
