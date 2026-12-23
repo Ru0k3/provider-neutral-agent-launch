@@ -3,3 +3,9 @@ uvicorn[standard]==0.58.0
 pydantic==2.14.4
 prometheus-client==0.27.0
 redis==6.4.0
+# Test-only: Starlette's TestClient needs httpx2 and the skill-validation
+# tests need PyYAML. They live here because the current CI workflow
+# installs only this file plus pytest; move them to the dev extra alone
+# once CI installs ".[dev]" (workflow update pending).
+httpx2==2.18.1
+PyYAML==6.0.5
