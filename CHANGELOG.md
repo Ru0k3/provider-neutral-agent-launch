@@ -31,7 +31,8 @@ claims that could not be verified were removed rather than reworded.
   guide. Case shape is validated in CI.
 - Repository hygiene: `pyproject.toml` with pinned dev tooling,
   `CONTRIBUTING.md`, `SECURITY.md`, `NOTICE`, issue and pull-request
-  templates, `CODEOWNERS`, Dependabot, and pre-commit hooks.
+  templates, `CODEOWNERS`, and pre-commit hooks. No Dependabot
+  version-update bot, by choice: dependency bumps are reviewed manually.
 
 ### Changed
 

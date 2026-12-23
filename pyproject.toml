@@ -30,8 +30,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # Pinned tooling: compatible-release pins so CI is reproducible while patch
-# and minor fixes still land. Dependabot proposes bumps; see
-# .github/dependabot.yml.
+# and minor fixes still land. Bumps are reviewed manually; there is no
+# Dependabot version-update bot for this repo, by choice.
 dev = [
     "pytest~=8.3",
     "pytest-cov~=6.0",

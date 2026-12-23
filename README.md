@@ -257,8 +257,9 @@ load-test smoke against the mock service.
 The live integration job is manual-dispatch only. Its secrets are injected
 at step level, on the test step alone, so checkout and dependency
 installation never see them, and the job fails if every integration test
-skips. Dependabot proposes weekly updates for Python, GitHub Actions,
-Docker, and Terraform dependencies.
+skips. Dependency updates are reviewed manually (pip-audit runs in CI);
+there is no Dependabot version-update bot, by choice, so the repo does
+not generate update pull requests.
 
 ## Contributing and security
 
