@@ -1,8 +1,24 @@
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
 
 scrape_configs:
   - job_name: provider-neutral-agent
     metrics_path: /metrics
-    static_configs:
-      - targets: ["agent:8000"]
+    # /metrics reveals traffic, provider, error, and token patterns. It must
+    # stay on a private network or behind auth. If the app is configured
+    # with a metrics token, uncomment one of these and mount the secret:
+    # bearer_token_file: /etc/prometheus/metrics-token
+    # basic_auth:
+    #   username: prometheus
+    #   password_file: /etc/prometheus/metrics-password
+    # Targets come from targets.json so the host/port can be templated per
+    # deployment (envsubst, config management, service discovery) without
+    # editing this file. In compose it points at agent:8000.
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets.json
+        refresh_interval: 30s

@@ -1,1 +1,3 @@
-locust>=2.31,<3
+# Pinned exactly (2.48.0 was the current stable release in Dec 2026).
+# Upgrade deliberately and re-run the smoke profile; do not float.
+locust==2.48.0

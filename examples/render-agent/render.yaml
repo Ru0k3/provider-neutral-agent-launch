@@ -1,23 +1,77 @@
+# DEMO / MOCK blueprint. As shipped this deploys PROVIDER=mock: it answers
+# without calling any real model. It is a wiring demo, not a production
+# agent. To go live, change PROVIDER/MODEL, fill every sync:false secret in
+# the Render dashboard, and re-check the warnings below.
+#
+# Free plan warning: free web services sleep after inactivity, so the first
+# request after idle is slow (cold start), and there is no always-on
+# background worker. Use a paid instance type for anything user-facing or
+# latency-sensitive. Check Render's current plan limits before relying on
+# any number here.
 services:
   - type: web
-    name: provider-neutral-agent-example
+    name: provider-neutral-agent-demo-mock
     runtime: python
     plan: free
+    # Example region only. Pick the region closest to your users and your
+    # model provider (e.g. singapore for much of Asia, oregon/ohio for the
+    # US, frankfurt for the EU) and check current Render region names.
+    region: singapore
     rootDir: examples/render-agent
+    # requirements.txt uses version ranges; for reproducible builds commit
+    # a hashed lockfile and install with --require-hashes.
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
-    autoDeploy: true
+    # autoDeploy ships every push to the connected branch straight to this
+    # service. Keep it off for production, or gate it behind CI checks and
+    # a protected branch with a tested rollback path.
+    autoDeploy: false
     envVars:
+      # Render needs a full major.minor.patch here. Keep it aligned with
+      # the Dockerfile's Python line and verify the patch is offered in
+      # Render's supported-versions list before deploying.
+      - key: PYTHON_VERSION
+        value: "3.13.17"
       - key: PROVIDER
         value: mock
       - key: MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.8-flash
+      # Auth is on by default. AGENT_API_KEYS is a JSON map of
+      # tenant -> SHA-256 hash of that tenant's API key. Never commit the
+      # clear keys; set this in the dashboard (sync: false).
+      - key: REQUIRE_API_KEY
+        value: "true"
+      - key: AGENT_API_KEYS
+        sync: false
+      - key: RATE_LIMIT_REQUESTS_PER_MINUTE
+        value: "60"
+      # Shared conversation/rate-limit state. Without REDIS_URL the app
+      # falls back to per-instance memory, which breaks across restarts
+      # and multiple instances. Point this at a managed Redis (rediss://
+      # with AUTH where the provider supports it).
+      - key: REDIS_URL
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: BASE_URL
-        value: http://localhost:11434/v1
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: OPENAI_COMPATIBLE_API_KEY
         sync: false
+      # BASE_URL contract (no localhost default: there is no Ollama sidecar
+      # on Render):
+      #   PROVIDER=ollama            -> native API base, e.g.
+      #                                 https://your-ollama-host/api
+      #                                 (the app appends /chat)
+      #   PROVIDER=openai_compatible -> OpenAI-style base ending in /v1
+      #                                 (the app appends /chat/completions)
+      # Leave unset for gemini/claude/mock.
+      - key: BASE_URL
+        sync: false
+      - key: MAX_TOKENS
+        value: "512"
       - key: REQUEST_TIMEOUT_SECONDS
         value: "60"
+      # /metrics must not be public. Keep this service behind auth/a
+      # private scrape path, or disable public metrics exposure in the app
+      # before sharing the URL. See monitoring/README.md.

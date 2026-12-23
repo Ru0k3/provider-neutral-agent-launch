@@ -1,0 +1,41 @@
+version: 2
+updates:
+  # Dev tooling pins in pyproject.toml
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+  # Reference service runtime dependencies
+  - package-ecosystem: pip
+    directory: /examples/render-agent
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+  # Load-test dependencies
+  - package-ecosystem: pip
+    directory: /loadtest
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+  - package-ecosystem: terraform
+    directory: /infra/terraform
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3

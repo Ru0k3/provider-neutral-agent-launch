@@ -1,0 +1,15 @@
+apiVersion: 1
+
+providers:
+  - name: provider-neutral-agent
+    orgId: 1
+    folder: ""
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      # docker-compose.yml mounts monitoring/grafana-dashboard.json into
+      # this directory, so the dashboard is provisioned from the repo file.
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false

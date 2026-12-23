@@ -2,42 +2,202 @@
   "title": "Provider-Neutral Agent",
   "uid": "provider-neutral-agent",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "15s",
-  "time": {"from": "now-1h", "to": "now"},
-  "templating": {"list": [{"name": "provider", "type": "query", "query": "label_values(agent_requests_total, provider)", "includeAll": true, "multi": true}]},
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {
+          "text": "Prometheus",
+          "value": "prometheus"
+        },
+        "hide": 0
+      },
+      {
+        "name": "provider",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(agent_requests_total, provider)",
+          "refId": "provider"
+        },
+        "definition": "label_values(agent_requests_total, provider)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,
       "type": "timeseries",
       "title": "Request rate",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
-      "targets": [{"expr": "sum by (provider) (rate(agent_requests_total{provider=~\"$provider\"}[5m]))", "legendFormat": "{{provider}}"}],
-      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (provider) (rate(agent_requests_total{provider=~\"$provider\"}[5m]))",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 2,
       "type": "timeseries",
-      "title": "Error rate",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
-      "targets": [{"expr": "sum by (provider) (rate(agent_errors_total{provider=~\"$provider\"}[5m])) / sum by (provider) (rate(agent_requests_total{provider=~\"$provider\"}[5m]))", "legendFormat": "{{provider}}"}],
-      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []}
+      "title": "Error ratio (idle shows 0, check request rate)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (provider) (rate(agent_errors_total{provider=~\"$provider\"}[5m])) / clamp_min(sum by (provider) (rate(agent_requests_total{provider=~\"$provider\"}[5m])), 0.001)",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
       "id": 3,
       "type": "timeseries",
       "title": "P95 latency",
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
-      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, provider) (rate(agent_request_latency_seconds_bucket{provider=~\"$provider\"}[5m])))", "legendFormat": "{{provider}}"}],
-      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, provider) (rate(agent_request_latency_seconds_bucket{provider=~\"$provider\"}[5m])))",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
     },
     {
       "id": 4,
       "type": "timeseries",
       "title": "Provider-reported tokens",
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
-      "targets": [{"expr": "sum by (provider, direction) (rate(agent_tokens_total{provider=~\"$provider\"}[5m]))", "legendFormat": "{{provider}} {{direction}}"}],
-      "fieldConfig": {"defaults": {"unit": "none"}, "overrides": []}
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (provider, direction) (rate(agent_tokens_total{provider=~\"$provider\"}[5m]))",
+          "legendFormat": "{{provider}} {{direction}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "text",
+      "title": "Cost: add your own price table",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Token counts alone are not cost. Record a dated, sourced price per 1M input/output tokens for each model you run, then add a recording rule such as `agent_cost_rate = sum by (provider) (rate(agent_tokens_total{direction=\"input_tokens\"}[5m])) * <input_price_per_token> + sum by (provider) (rate(agent_tokens_total{direction=\"output_tokens\"}[5m])) * <output_price_per_token>` and panel/alert on it. Prices change; date the table and review it monthly. No prices are baked into this dashboard on purpose."
+      }
+    },
+    {
+      "id": 6,
+      "type": "text",
+      "title": "SLOs: define before you alert on burn rate",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Once you have real traffic, define an availability SLO (successful requests / all requests) and a latency SLO (share of requests under your p95 budget), then add burn-rate panels and alerts over 1h/6h windows. Until then, the alert rules in `monitoring/alerts.yml` are the starting point. Distinguish no traffic from zero errors: idle periods show an error ratio of 0 here by design."
+      }
     }
   ]
 }

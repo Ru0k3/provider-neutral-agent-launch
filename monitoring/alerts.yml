@@ -1,0 +1,68 @@
+# Example alert rules. Tune every threshold against your own baseline and
+# SLO before paging anyone with these; the numbers below are starting
+# points, not universal truths. Wire Prometheus to Alertmanager (or use
+# Grafana alerting on the same expressions) to actually notify.
+groups:
+  - name: provider-neutral-agent
+    rules:
+      - alert: AgentTargetDown
+        expr: up{job="provider-neutral-agent"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Agent metrics target is down"
+          description: "Prometheus cannot scrape the agent. Check the container, /health, and whether /metrics auth changed."
+          runbook: "monitoring/README.md"
+
+      - alert: AgentHighErrorRatio
+        expr: |
+          (
+            sum(rate(agent_errors_total[5m]))
+            /
+            clamp_min(sum(rate(agent_requests_total[5m])), 0.001)
+          ) > 0.05
+          and sum(rate(agent_requests_total[5m])) > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent error ratio above 5% for 5m"
+          description: "Errors are a meaningful share of traffic, not just idle noise. Check provider status, keys, and recent deploys."
+          runbook: "monitoring/README.md"
+
+      - alert: AgentP95LatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(agent_request_latency_seconds_bucket[5m]))
+          ) > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Agent p95 latency above 30s for 10m"
+          description: "Set this threshold from your user-facing SLO. Long tool/streaming calls may need a separate, higher budget."
+          runbook: "monitoring/README.md"
+
+      - alert: AgentNoSuccessfulRequests
+        expr: |
+          sum(rate(agent_requests_total{status="success"}[10m])) == 0
+          and sum(rate(agent_requests_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Traffic is arriving but nothing succeeds"
+          description: "Requests are being made and all of them fail. Check provider credentials, BASE_URL, and Redis connectivity."
+          runbook: "monitoring/README.md"
+
+      - alert: AgentProviderErrorSpike
+        expr: |
+          sum by (provider) (rate(agent_errors_total[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Provider error spike for {{ $labels.provider }}"
+          description: "Sustained provider-side errors. Check the provider status page, quota, and rate limits before scaling the agent."
+          runbook: "monitoring/README.md"

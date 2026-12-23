@@ -1,6 +1,67 @@
+# Secrets and local configuration - never commit real credentials
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+*.tfvars
+!*.tfvars.example
+
+# Terraform state and local working files (state can contain secrets)
+*.tfstate
+*.tfstate.*
+.terraform/
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Python environments and caches
+.venv/
+.venv-*/
+venv/
+env/
 __pycache__/
-.pytest_cache/
 *.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.eggs/
+*.egg-info/
+build/
+dist/
+
+# Test, coverage, and benchmark output (regenerate, do not commit)
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+benchmark-results*.json
+loadtest/results*.csv
+*.locust.csv
+
+# Logs and runtime files
+*.log
+logs/
+*.pid
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db

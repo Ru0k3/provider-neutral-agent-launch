@@ -1,0 +1,1 @@
+[{"labels":{"environment":"compose","job":"provider-neutral-agent"},"targets":["agent:8000"]}]

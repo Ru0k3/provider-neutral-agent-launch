@@ -1,0 +1,20 @@
+# Remote state example. Copy to backend.tf, replace the bucket, and run
+# `terraform init -migrate-state` if you already have local state.
+# This file is deliberately not named *.tf so the example is never loaded
+# as real configuration.
+#
+# Create the bucket first, outside this module, with:
+#   - uniform bucket-level access and public access prevention
+#   - versioning enabled (state recovery)
+#   - a lifecycle rule for old state versions
+#   - IAM limited to the people/automation that run Terraform
+# GCS backends lock state during applies and encrypt at rest. State can
+# contain sensitive values (for example the generated Redis AUTH string),
+# so treat the bucket like a secret store.
+#
+# terraform {
+#   backend "gcs" {
+#     bucket = "your-terraform-state-bucket"
+#     prefix = "provider-neutral-agent"
+#   }
+# }

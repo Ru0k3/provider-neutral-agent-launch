@@ -1,0 +1,91 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "provider-neutral-agent-launch"
+version = "2.0.0"
+description = "Provider-neutral skill and reference service for designing, testing, deploying, and operating AI agents without locking into one model vendor or host."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+keywords = ["ai-agent", "llm", "provider-neutral", "fastapi", "skill"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+# Runtime dependencies of the reference service in examples/render-agent.
+# Keep this list in sync with examples/render-agent/requirements.txt, which
+# container and PaaS deploys install directly.
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "pydantic>=2.8,<3",
+    "prometheus-client>=0.20,<1",
+    "redis>=5,<7",
+    "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+# Pinned tooling: compatible-release pins so CI is reproducible while patch
+# and minor fixes still land. Dependabot proposes bumps; see
+# .github/dependabot.yml.
+dev = [
+    "pytest~=8.3",
+    "pytest-cov~=6.0",
+    "ruff~=0.8",
+    "mypy~=1.14",
+    "fakeredis~=2.26",
+    "PyYAML~=6.0",
+    "pip-audit~=2.7",
+    "pre-commit~=4.0",
+]
+
+[project.urls]
+Repository = "https://github.com/Ru0k3/provider-neutral-agent-launch"
+Issues = "https://github.com/Ru0k3/provider-neutral-agent-launch/issues"
+Changelog = "https://github.com/Ru0k3/provider-neutral-agent-launch/blob/main/CHANGELOG.md"
+
+# This repository is a skill plus a reference service, not an importable
+# package. The empty module list keeps `pip install -e ".[dev]"` working for
+# contributors without pretending there is a library to import.
+[tool.setuptools]
+py-modules = []
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+# E501 is off: skill-adjacent code carries long prompt and doc strings, and
+# wrapping them hurts readability more than it helps. Everything else in
+# E/F/I/UP is enforced.
+lint.select = ["E", "F", "I", "UP"]
+lint.ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests and scripts insert the example app onto sys.path before importing it.
+"tests/*" = ["E402"]
+"scripts/*" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+# Basic, scoped type checking: the example service and the helper scripts.
+# This is a floor, not full strict mode; tighten per module as types land.
+check_untyped_defs = false
+
+[tool.coverage.run]
+source = ["examples/render-agent"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 75
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+]

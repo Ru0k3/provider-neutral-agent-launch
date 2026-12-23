@@ -1,692 +1,400 @@
-A **full-time environment** (a persistent server or always-on app runtime) requires platforms that host continuous background processes, full-stack web frameworks, or databases without spinning down after inactivity.
+# Hosting options for an agent
 
-Platforms are categorized below by operational structure, highlighting both their free capabilities and paid upgrades.
+Last verified: 23 Dec 2026, against the official pages listed at the end.
 
----
+This is a decision reference, not a catalogue. It keeps a short list of hosts whose key claims were checked on that
+date, and deletes the rest. Hosting prices and free tiers change often, and a stale number is worse than no number.
 
-### **1. Cloud PaaS (Platform as a Service)**
+Freshness rule: any price, limit, or allowance in this file is only as good as its date. If a claim here has no date,
+or the date is old, recheck it on the official page before you rely on it. Do not copy a number from here into a
+budget without that recheck.
 
-*Best for full-stack apps (Node.js, Python, Go, Docker) that need background jobs, live websockets, or connected databases.*
+Model API cost is separate from hosting cost throughout. An agent can have free hosting and still have a large model
+bill.
 
-* **Render**
-* **Free Tier:** Includes 750 free instance hours per month for web services, 100 GB bandwidth, and automatic Git deployments.
-* **Catch:** Free web services spin down after 15 minutes of inactivity (takes ~30-60 seconds to wake up on the next request). Free Postgres databases expire after 30 days unless upgraded.
-* **Paid:** Starts at **$7/month** per service for 24/7 always-on instances without cold starts.
+## Start with the workload, not the platform
 
+Pick the row that matches what your agent actually does. Most real agents need two rows: a front door that answers
+quickly, and a queue or worker that does the slow work.
 
-* **Fly.io**
-* **Free Tier:** Very strict/limited trial allowance rather than a true full free tier, but allows running low-resource edge micro-containers for testing.
-* **Paid:** Micro instances start at **~$2 to $5/month** based on usage (pay-as-you-go per second for CPU/RAM). Ideal for always-on low-latency apps worldwide.
+| Workload | Shape that fits | Watch out for |
+|---|---|---|
+| Interactive chat, streaming reply | A web service or function that can stream (SSE or chunked response) for the full length of a model call | Function time limits; proxies that buffer the stream |
+| Webhook receiver | A small always-reachable endpoint that verifies the signature, stores the event, and returns fast | Doing the agent work inside the webhook request; duplicate deliveries |
+| Scheduled job | A scheduler/cron that enqueues work, plus a worker that runs it | Schedulers that only fire while a service is awake; missed runs after downtime |
+| Long-running job (minutes or more) | A queue plus a worker or durable workflow, with progress saved to a database | Holding one HTTP request open; no retry or dead-letter path |
+| WebSocket / live session | A persistent process (VPS, container service) or a platform built for stateful connections | Serverless functions that end the connection when the invocation ends |
+| Browser automation | A worker with enough memory for a browser, run as a queued job | Tiny free instances; sites blocking datacentre traffic; session time limits |
+| GPU or local model | A machine you control, or a GPU host checked separately for the exact card and region | Assuming a free CPU tier can run a useful local model well |
+| Always-on bot (Telegram, Discord, polling) | A small persistent process that does not sleep | Free tiers that sleep when idle; the bot silently going offline |
 
+Two rules follow from the table:
 
-* **Koyeb**
-* **Free Tier:** Offers 1 free micro instance (512 MB RAM, 0.25 vCPU) that runs continuous web services with automatic SSL and Git integration.
-* **Paid:** Starts at **~$5.50/month** for dedicated resources and auto-scaling.
+- If the work can outlast one HTTP request, it belongs in a queue, not in the request handler.
+- If the process must stay connected or keep polling, it needs a host that does not sleep. Check that first; it
+  removes most free tiers.
 
+## The shortlist, with only verified claims
 
-* **Railway**
-* **Free Tier:** Provides a **$5 execution credit trial** (one-time) for new users to build and test.
-* **Paid:** Transitions to a usage-based Hobby plan (**$5/month base** + usage), making it one of the easiest developer experiences for persistent full-stack setups.
+Everything below was checked on 23 Dec 2026. Where a number could not be verified from an official page, it is not
+here.
 
+### Oracle Cloud Always Free — the free 24/7 option
 
+- Always Free Ampere compute is the equivalent of 2 OCPUs and 12 GB RAM, with 200 GB of block storage. Older guides
+  saying 4 cores and 24 GB are stale.
+- Always Free compute and Autonomous Database can be provisioned only in your home region. Choose the home region
+  deliberately; do not assume it can be changed later.
+- Idle reclamation: Oracle applies a 7-day test involving 95th-percentile CPU utilisation, network utilisation, and —
+  for A1 instances — memory utilisation below 20%. A genuinely idle instance can be reclaimed. Do not fake load to
+  dodge this; instead keep backups and a named exit host.
+- Real risks, stated plainly: Arm capacity in your home region may be unavailable when you try, signup needs card
+  verification, and losing access to the account means losing the host. This is a good free host, not a guaranteed
+  one.
 
----
 
-### **2. Infrastructure & Virtual Private Servers (VPS)**
+### Render
 
-*Best for full control over an entire Linux OS to run system daemons, multiple databases, or custom cron jobs.*
+- Hobby includes 5 GB of bandwidth, with overage pricing beyond that. Older "100 GB free" claims are stale. Keep the
+  workspace plan and the service instance type separate in your head; they are billed differently.
+- Free Postgres expires after 30 days, with a 14-day grace period, a 1 GB cap, and no backups. Treat it as demo-only:
+  export before day 30 and never keep the only copy of anything there.
+- An always-on agent usually needs more than a web service — a worker, a cron job, Postgres, and a key-value store
+  each add cost. Price the whole stack on the day you deploy, not just the web service.
 
-* **Oracle Cloud (Always Free)**
-* **Free Tier:** The most generous permanent free tier in the industry. Gives up to **4 Arm-based Ampere A1 cores and 24 GB of RAM** (divisible into 1–4 VMs), plus 200 GB of block storage.
-* **Catch:** Requires valid credit card verification; idle instances may be flagged or reclaimed if compute usage drops near 0% for extended periods.
-* **Paid:** Pay-as-you-go pricing if you scale beyond the free allocations.
-
-
-* **Hetzner / DigitalOcean / Linode / Vultr**
-* **Free Tier:** None (only short-term promotional sign-up credits, usually $100-$200 for 60 days).
-* **Paid:** DigitalOcean, Vultr, and Linode start at **$4–$6/month**. Hetzner offers entry-level cloud VMs starting around **€4–€5/month** with high CPU/RAM value in Europe and North America.
-
-
-
----
-
-### **3. Serverless & Frontend Platforms**
-
-*Best for APIs, edge functions, and frontends. (Note: These use event-driven serverless architectures rather than a traditional persistent server instance).*
-
-* **Vercel**
-* **Free Tier:** Generous for Next.js and frontend frameworks. Includes 100 GB bandwidth, deployment previews, and serverless API functions.
-* **Catch:** Functions have execution timeouts (5-minute maximum execution) and cold starts; not meant for background workers or persistent WebSockets.
-* **Paid:** Pro plan starts at **$20/user/month**.
-
-
-* **Cloudflare (Pages + Workers)**
-* **Free Tier:** Unlimited bandwidth for static sites (Pages) + 100,000 requests/day on Workers (edge serverless functions).
-* **Paid:** Workers Paid starts at **$5/month** for 10 million requests/month and higher CPU limits.
-
-
-
----
-
-### **Summary Comparison**
-
-| Platform | Best For | Always-On Free Tier? | Paid Starting Price |
-| --- | --- | --- | --- |
-| **Oracle Cloud** | Self-managed Linux VM | **Yes** (24 GB RAM ARM tier) | Usage-based |
-| **Koyeb** | Git-to-deploy PaaS | **Yes** (1 micro service) | ~$5.50/mo |
-| **Render** | Docker / Node / Python | **Partial** (spins down on idle) | $7/mo |
-| **Fly.io** | Global edge containers | **Trial only** | ~$2–$5/mo |
-| **Hetzner / DigitalOcean** | Dedicated VPS root access | **No** (promos only) | ~$4–$6/mo |
-| **Vercel / Cloudflare** | Frontend + Serverless APIs | **Yes** (request-based, not continuous) | $5–$20/mo |
-| **
-| **
-
-* **GitHub Pages**
-* **Free Tier:** Completely free static hosting with custom domain support, unlimited bandwidth (up to 100 GB/month soft limit), and direct integration with Git repositories and GitHub Actions.
-* **Catch:** Static-only; cannot run backend code, databases, or long-lived server processes (HTML/CSS/JS/WASM only).
-* **Paid:** Free for public and private repositories (advanced enterprise features available on paid GitHub team plans).
-
-
-* **GitHub Actions** (as an automation/cron runtime)
-* **Free Tier:** 2,000 free minutes per month for public repositories (and 500 minutes for private repos on free accounts).
-* **Catch:** Not meant for continuous 24/7 hosting. Jobs time out after 6 hours and are triggered by events (cron schedules, git pushes, manual webhooks), making it ideal for scheduled tasks, scrapers, and CI/CD pipelines.
-* **Paid:** Pay-as-you-go per minute after free allotment (~$0.008/min for Linux runners).
-
-Below are additional popular hosting and application deployment platforms, categorized by how they run workloads.
-
----
-
-### **1. Container-Native PaaS (Persistent Backends & Webhooks)**
-
-*Best for hosting custom backends (Node.js, Go, Python, Rust, Java), background workers, or databases using continuous containers.*
-
-* **Google Cloud Run**
-* **Free Tier:** 2 million requests per month, 180,000 vCPU-seconds, and 360,000 GiB-seconds of memory.
-* **Catch:** Scales to zero when idle (cold start on new requests). Requires credit card verification upon signup.
-* **Paid:** Pay-as-you-go based on exact vCPU and memory consumption down to the millisecond.
-
-
-* **Zeabur**
-* **Free Tier:** Offers $5 in free execution credits every month, which can host micro-services, APIs, or lightweight databases without sleeping.
-* **Paid:** Usage-based billing once monthly free credits are depleted.
-
-
-* **Glitch**
-* **Free Tier:** Instant Node.js sandbox environment with continuous auto-saves.
-* **Catch:** Apps auto-sleep after 5 minutes of inactivity and are capped at 1,000 execution hours per month.
-* **Paid:** **$8–$10/month** for always-on instances, higher CPU/RAM limits, and unlimited execution hours.
-
-
-* **Northflank**
-* **Free Tier:** Micro sandbox plan allowing 1 micro service + 1 database.
-* **Paid:** Starts at **$6/month** plus resource usage for auto-scaling production workloads.
-
-
-
----
-
-### **2. Frontend & Static Hosting Platforms**
-
-*Best for single-page applications (React, Vue, Svelte) or JAMstack frontends.*
-
-* **Netlify**
-* **Free Tier:** 100 GB bandwidth per month, 300 build minutes, automatic SSL, and 125,000 serverless function invocations.
-* **Paid:** Pro tier starts at **$19/user/month** for advanced security, split testing, and higher team limits.
-
-
-* **Firebase Hosting (Google)**
-* **Free Tier:** 10 GB storage and 360 MB/day data transfer. Integrates directly with Firebase Auth, Firestore, and Cloud Functions.
-* **Paid:** Blaze Plan (Pay-as-you-go) charges pennies per GB beyond the free quota.
-
-
-* **Surge.sh**
-* **Free Tier:** Deploy static sites directly via CLI in seconds with custom domain support.
-* **Paid:** Professional tier is **$13/month** for custom SSL, basic auth, and redirect routing.
-
-
-
----
-
-### **3. Specialized Language & Developer Platforms**
-
-* **PythonAnywhere**
-* **Free Tier:** 1 free Python web app (Django, Flask, FastHTML) on a `yourusername.pythonanywhere.com` subdomain.
-* **Catch:** Limited compute power (100 CPU seconds per day) and restricted outbound internet access (whitelisted APIs only on free tier).
-* **Paid:** Beginner paid plan starts at **$5/month** for custom domain support and full outbound net access.
-
-
-* **Appwrite Sites**
-* **Free Tier:** 5 GB bandwidth, 2 GB storage, and 750k serverless function runs.
-* **Paid:** Pro plan scales for team usage and production SLAs.
-
-
-
----
-
-### **4. Self-Hosted PaaS (The Low-Cost Hybrid)**
-
-*If you buy a cheap VPS (e.g., $4–$5/month on Hetzner or DigitalOcean), you can install these open-source tools to turn it into your own private Vercel or Heroku.*
-
-* **Coolify / CapRover / Dokku**
-* **Cost:** 100% Free & Open Source Software. You only pay the cost of the underlying server ($0 on Oracle Always-Free, or ~$4/month on cheap cloud providers).
-* **Features:** Provides Git-push deploys, continuous integration, automatic SSL via Let's Encrypt, and 1-click database provisioning (PostgreSQL, Redis, MySQL) without platform lock-in.
-
-
-
----
-
-### **Overview**
-
-| Platform | Type | Always-On Free Tier? | Paid Starting Price |
-| --- | --- | --- | --- |
-| **Google Cloud Run** | Serverless Containers | **Yes** (Generous monthly invocation pool) | Usage-based |
-| **Netlify** | Frontend / Serverless | **Yes** (100 GB/month) | $19/mo |
-| **Firebase Hosting** | Frontend / Mobile Backends | **Yes** (10 GB storage) | Pay-as-you-go |
-| **PythonAnywhere** | Python Web Apps | **Yes** (Restricted outbound access) | $5/mo |
-| **Coolify (Self-Hosted)** | Private PaaS Software | **Yes** (Software is free; pay for server) | ~$4–$5/mo VPS |
-
-Expanding beyond traditional PaaS, static, and cloud VPS options, here are additional categories and platforms used for hosting, backend infrastructure, and persistent environments:
-
----
-
-### **1. Managed Database Hosting (Free & Paid)**
-
-*Because running persistent databases on free web hosts (like Render or Railway) often comes with strict limits or data expiration, developers usually pair backend app hosts with dedicated managed database services.*
-
-* **Supabase**
-* **Free Tier:** 2 active PostgreSQL projects with **500 MB database storage** each, 5 GB file storage, and integrated Auth.
-* **Catch:** Free databases automatically pause after 1 week of zero activity.
-* **Paid:** Starts at **$25/month** for always-on instances, higher storage limits, and daily backups.
-
-
-* **Neon**
-* **Free Tier:** Serverless Postgres with **0.5 GB of storage** per project and instant branching capabilities.
-* **Catch:** Compute scales down to zero after 5 minutes of inactivity (causes a minor cold start on the next query).
-* **Paid:** Starts at **$19/month** for always-on compute and scaling.
-
-
-* **Turso**
-* **Free Tier:** SQLite-based database at the edge offering up to **9 GB total storage** and 1 billion row reads per month.
-* **Paid:** Starts at **$29/month**.
-
-
-* **MongoDB Atlas**
-* **Free Tier:** 1 free M0 cluster (512 MB storage) shared across users, ideal for lightweight document/NoSQL storage.
-* **Paid:** Dedicated clusters start at **~$57/month** (or pay-as-you-go serverless instance tiers).
-
-
-
----
-
-### **2. Alternative Backend & Docker Hosts**
-
-* **SnapDeploy**
-* **Free Tier:** Deploy up to **4 containers** (512 MB RAM each) without a credit card.
-* **Catch:** Containers sleep after inactivity and take 10–30 seconds to wake. Custom domains require a paid plan.
-* **Paid:** Always-On instances start at **$12/month** per container.
-
-
-* **Deno Deploy**
-* **Free Tier:** **1 million requests per month**, 15 CPU hours, and 20 GB egress for running Deno/TypeScript scripts natively across 35+ global edge regions.
-* **Paid:** Starts at **$10/month** for increased CPU allowances and request limits.
-
-
-* **Hatchable**
-* **Free Tier:** Includes hosting + a free PostgreSQL database + 1 GB storage with custom subdomain support.
-* **Catch:** Free apps require a platform badge.
-* **Paid:** **$12/month** Builder plan for unlimited apps and custom domain mapping.
-
-
-
----
-
-### **3. Niche & Developer Environment Hosting**
-
-* **Replit**
-* **Free Tier:** Full cloud-based IDE with temporary dev environments.
-* **Catch:** Apps sleep after short idle periods; no longer offers permanent free background hosting for production deployments.
-* **Paid:** Core plans start around **$12–$20/month** for always-on Reserved VM deployments and custom domains.
-
-
-* **Wasmer Edge**
-* **Free Tier:** Hosting built specifically for WebAssembly (WASM) packages, offering fast execution with lightweight edge memory footprints.
-* **Paid:** Pro options scale for commercial bandwidth and dedicated SLAs.
-
-
-
----
-
-### **Summary of Supplementary Categories**
-
-| Service | Category | Free Tier Catch | Paid Starting Price |
-| --- | --- | --- | --- |
-| **Supabase / Neon** | Managed PostgreSQL | Pauses or sleeps after inactivity | $19–$25/mo |
-| **Turso / MongoDB Atlas** | SQLite / NoSQL DB | Storage caps (512 MB–9 GB) | Pay-as-you-go / $29/mo |
-| **Deno Deploy** | Edge TypeScript APIs | Isolate runtime limits | $10/mo |
-| **SnapDeploy** | Docker Containers | Spins down when idle | $12/mo |
-| **Replit** | Interactive Cloud IDE | Development-only; sleeps on idle | ~$12–$20/mo |
-
-Beyond PostgreSQL, SQLite, and basic NoSQL, database platforms cover **time-series, in-memory caching, multi-model document stores, vector databases, and hyperscaler managed clouds**.
-
----
-
-### **1. In-Memory, Key-Value & Caching Databases**
-
-*Best for session stores, job queues, real-time leaderboards, and fast caching.*
-
-* **Upstash (Serverless Redis & Vector)**
-* **Free Tier:** **10,000 requests/day** (or 500k commands/month) and **256 MB storage** for Redis; **10,000 vector writes/reads** for Upstash Vector.
-* **Catch:** Strict command rate-limiting once free limits are reached.
-* **Paid:** Pay-as-you-go starting at **$0.20 per 100k commands** or **$10/month** fixed limits.
-
-
-* **Redis Cloud**
-* **Free Tier:** 1 free database instance with **30 MB of memory** and persistent storage.
-* **Paid:** Flexible plans starting at **$5/month**.
-
-
-
----
-
-### **2. Managed Relational Databases (MySQL & Distributed SQL)**
-
-* **Aiven**
-* **Free Tier:** Fully managed **always-free MySQL** (1 vCPU, 1 GB RAM, 1 GB storage) running on dedicated single-node VMs.
-* **Catch:** Services pause after prolonged inactivity (notified via email).
-* **Paid:** Starts at **$19/month** for production high-availability nodes.
-
-
-* **CockroachDB Serverless (Distributed SQL)**
-* **Free Tier:** **10 GB storage** and 50M Request Units (RU) per month. Provides global scale and PostgreSQL wire compatibility.
-* **Paid:** Pay-as-you-go at **$1 per 10M RUs** and **$0.50/GB-month**.
-
-
-* **Oracle Autonomous Database**
-* **Free Tier:** Includes **2 Always Free Autonomous Databases** (Transaction Processing or Data Warehouse) with 1 vCPU and **20 GB storage** each.
-* **Paid:** Auto-scales billed on CPU second usage.
-
-
-
----
-
-### **3. Native Edge & Vector Databases (AI / Embeddings)**
-
-* **Cloudflare D1 (Edge SQL)**
-* **Free Tier:** **5 GB total storage**, 5 million row reads per day, and 100,000 row writes per day built on SQLite.
-* **Catch:** Native access requires running inside Cloudflare Workers/Pages.
-* **Paid:** Workers Paid plan at **$5/month** includes 25 GB storage and 25M row reads/day.
-
-
-* **Pinecone (Vector DB for AI)**
-* **Free Tier:** 1 free project with **2 GB storage** (up to ~100k 768-dimensional vectors with metadata).
-* **Paid:** Standard plan starts at **$50/month** (or serverless pay-as-you-go per query).
-
-
-* **Qdrant Cloud**
-* **Free Tier:** 1 permanent cluster with **1 GB RAM / 4 GB disk storage** for vector search workloads.
-* **Paid:** Starts at **$25/month** for dedicated cluster nodes.
-
-
-
----
-
-### **4. Big Three Cloud Managed Tiers (AWS, GCP, Azure)**
-
-*Best for production compliance, enterprise integration, and heavy ecosystem usage.*
-
-* **AWS Free Tier (RDS & DynamoDB)**
-* **DynamoDB (Always Free):** **25 GB storage** and 25 WCU / 25 RCU (enough for ~200M requests/month).
-* **Amazon RDS (12-Month Trial):** **750 hours/month** of single-AZ `db.t2.micro` or `db.t3.micro` instance (PostgreSQL, MySQL, or MariaDB) for 1 year.
-* **Paid:** Standard pay-as-you-go hourly instance pricing.
-
-
-* **Google Cloud Firestore & Bigtable**
-* **Firestore (Always Free):** **1 GB total storage**, 50,000 reads, 20,000 writes, and 20,000 deletes per day.
-* **Paid:** Pay-as-you-go past daily free limits.
-
-
-* **Azure Cosmos DB**
-* **Free Tier:** **1,000 RU/s throughput** and **25 GB storage** free forever per account (supports NoSQL, MongoDB API, and PostgreSQL).
-* **Paid:** Consumption-based billing past 1k RU/s.
-
-
-
----
-
-### **Summary Matrix**
-
-| Provider | DB Engine | Always-On Free Tier? | Paid Starting Price |
-| --- | --- | --- | --- |
-| **Upstash** | Redis / Vector | **Yes** (10k requests/day) | $0.20 per 100k cmds |
-| **Aiven** | Managed MySQL | **Yes** (1 GB RAM / 1 GB Storage) | $19/mo |
-| **CockroachDB** | Distributed SQL | **Yes** (10 GB storage) | Pay-as-you-go |
-| **Cloudflare D1** | Edge SQLite | **Yes** (5 GB / 5M daily reads) | $5/mo (Workers plan) |
-| **Pinecone / Qdrant** | Vector DB (AI) | **Yes** (1–2 GB storage) | $25–$50/mo |
-| **AWS DynamoDB** | NoSQL | **Yes** (25 GB storage) | Pay-as-you-go |
-| **Azure Cosmos DB** | Multi-model / NoSQL | **Yes** (25 GB storage / 1k RU) | Pay-as-you-go |
-
-### **Backend Platforms (Serverless, Containers & PaaS)**
-
-#### **1. FastComet / WebHostingPad / InfinityFree (Classic Shared PHP/Node Backends)**
-
-* **Free Tier:** **InfinityFree** offers free PHP/MySQL hosting with cPanel-like access, standard webmail, unlimited bandwidth, and zero ads.
-* **Catch:** Restricted execution times per script; no persistent daemon processes or custom background workers.
-* **Paid:** Upgrades start around **$2.50 to $5/month** for full SSH access and custom binaries.
-
-#### **2. AWS Elastic Beanstalk & App Runner**
-
-* **Free Tier:** **AWS Elastic Beanstalk** falls under the AWS 12-month free tier (`t2.micro`/`t3.micro` EC2 instances for 750 hours/month). **AWS App Runner** offers a pay-as-you-go container runner with scale-to-zero compute.
-* **Catch:** App Runner charges for memory provisioned even when scaled to zero (~$0.007/GB-hour).
-* **Paid:** Elastic Beanstalk is free to use (you pay for underlying EC2/ALB resources, ~$5–$15/month). App Runner starts around **$5/month**.
-
-#### **3. Serverless Framework / AWS Lambda & Azure Functions**
-
-* **Free Tier:** **AWS Lambda** provides **1 million free requests** and 400,000 GB-seconds of compute every month. **Azure Functions** provides **1 million free executions** and 400,000 GB-s of consumption.
-* **Catch:** Stateless execution model; cold starts on infrequent requests.
-* **Paid:** Pay-as-you-go per invocation ($0.20 per million requests beyond free tier).
-
-#### **4. Cyclic (Serverless Node.js / Python)**
-
-* **Free Tier:** Deploy apps directly from GitHub with automatic serverless wrapper integration, free custom domain SSL, and instant builds.
-* **Catch:** Free tiers scale down to zero on inactivity and cap memory usage.
-* **Paid:** Tiered plans start at **$6/month** for always-on worker processes.
-
----
-
-### **2. Frontend & Static Site Hosting**
-
-#### **1. GitLab Pages**
-
-* **Free Tier:** Completely free static hosting directly from GitLab CI/CD pipelines, custom domain support, automatic Let's Encrypt SSL certificates, and 10 GB total repository storage.
-* **Catch:** Static-only assets (HTML/CSS/JS).
-* **Paid:** Included free across self-hosted and paid GitLab SaaS tiers.
-
-#### **2. AWS Amplify**
-
-* **Free Tier:** **1,000 build minutes/month**, **5 GB storage**, and **15 GB served bandwidth/month** for 12 months.
-* **Catch:** Free tier expires after 1 year.
-* **Paid:** Pay-as-you-go ($0.01/GB served, $0.01/build minute).
-
-#### **3. Azure Static Web Apps**
-
-* **Free Tier:** **100 GB bandwidth/month**, free custom SSL certificates, staging environments for pull requests, and integrated serverless API routes using Azure Functions.
-* **Catch:** 250 MB max app size.
-* **Paid:** Standard tier is **$9/app/month** for higher enterprise bandwidth.
-
-#### **4. Hostinger / GitHub Gist / CodePen (Sandbox Hosting)**
-
-* **Free Tier:** **CodePen & JSFiddle** offer web-based frontend hosting for HTML/CSS/JS components; **Hostinger** provides trial static site builders.
-* **Paid:** Pro tiers start at **$3–$8/month**.
-
----
-
-### **3. Databases (Relational, Document, Graph & Time-Series)**
-
-#### **1. PlanetScale (Serverless MySQL)**
-
-* **Free Tier:** Limited trial/developer tier with branch-based Git-like database workflows.
-* **Catch:** Scaled back its permanent free tier; primary focus is paid developer databases.
-* **Paid:** Starts at **$39/month** for auto-scaling serverless database clusters.
-
-#### **2. InfluxDB Cloud (Time-Series Database)**
-
-* **Free Tier:** **1 MB/sec write rate**, **10 MB/sec read rate**, 30-day data retention, and 2 free query tasks. Ideal for IoT metrics and app analytics.
-* **Paid:** Serverless usage-based plan starts at **$0.002/GB** ingested.
-
-#### **3. Neo4j AuraDB (Graph Database)**
-
-* **Free Tier:** 1 free graph database instance with up to **200,000 nodes** and **400,000 relationships**.
-* **Paid:** Professional tier starts at **$65/month** (or hourly usage).
-
-#### **4. Faunedb / Fauna (Distributed Document-Relational DB)**
-
-* **Free Tier:** **100,000 read operations**, **50,000 write operations**, and **5 GB storage** per month.
-* **Catch:** Proprietary FQL / GraphQL query engine.
-* **Paid:** Pay-as-you-go starting at **$25/month**.
-
----
-
-### **Complete Master Matrix**
-
-| Platform | Domain | Primary Free Limits | Paid Upgrade Price |
-| --- | --- | --- | --- |
-| **AWS Lambda / Azure Functions** | Backend (Serverless) | **1M requests/mo free** | Pay-as-you-go |
-| **SnapDeploy** | Backend (Containers) | **4 containers (auto-sleep)** | $12/mo |
-| **GitLab Pages** | Frontend (Static) | **10 GB storage / Free SSL** | Included free |
-| **Azure Static Web Apps** | Frontend / SSR | **100 GB bandwidth/mo** | $9/app/mo |
-| **InfluxDB Cloud** | Database (Time-Series) | **30-day retention / 1 MB/s write** | Pay-as-you-go |
-| **Neo4j AuraDB** | Database (Graph) | **200k Nodes / 400k Edges** | $65/mo |
-| **Fauna** | Database (Document SQL) | **100k Reads / 5 GB Storage** | $25/mo |
-
-### **1. AI & GPU Compute Platforms (Backend / Inference / Training)**
-
-*Specialized platforms designed to run LLM inference, Python scripts, background AI workers, and fine-tuning workloads on GPUs with serverless scale-to-zero capabilities.*
-
-* **Modal**
-* **Free Tier:** **$30/month in free compute credits** every month (covers significant CPU and GPU serverless runtime).
-* **Catch:** Python-native framework; requires using their SDK decorator patterns rather than standard Docker containers.
-* **Paid:** Usage-based per second for CPU/RAM and GPUs (e.g., Nvidia T4, A10G, H100).
-
-
-* **RunPod (Serverless & Pods)**
-* **Free Tier:** No permanent free compute (occasional sign-up credits).
-* **Paid:** Ultra-low-cost GPU hosting starting at **~$0.20/hour** for community instances or pay-per-second serverless endpoints.
-
-
-* **Replicate**
-* **Free Tier:** Free trial runs (~50 free predictions) for testing open-source AI models via API.
-* **Paid:** Pay-per-second based on the exact GPU hardware required (e.g., ~$0.000225/sec on Nvidia T4).
-
-
-* **Beam.cloud**
-* **Free Tier:** **10 hours of free GPU runtime** upon sign-up.
-* **Paid:** Pay-as-you-go per second for serverless Python workers and containerized GPU jobs.
-
-
-
----
-
-### **2. Edge Backend & API Frameworks**
-
-*Best for ultra-low latency global microservices, API gateways, and edge middleware.*
-
-* **Fastly Compute@Edge**
-* **Free Tier:** **$50/month in free credit** for new accounts to run WebAssembly (WASM) microservices directly on Fastly's global edge network.
-* **Paid:** Pay-as-you-go based on CPU time and total request volume.
-
-
-* **Swarms / Val Town**
-* **Free Tier:** **Val Town** gives **10,000 free serverless executions/month** to write and host lightweight backend "vals" (JS/TS scripts running on the cloud).
-* **Paid:** Pro starts at **$10/month** for higher rate limits and private scripts.
-
-
-
----
-
-### **3. Specialized & Niche Databases**
-
-* **SurrealDB Cloud**
-* **Free Tier:** Free multi-tenant development tier combining document, graph, and relational query features in a single engine.
-* **Paid:** Usage-based auto-scaling for production clusters.
-
-
-* **Chroma Cloud / Supavec**
-* **Free Tier:** **Supavec** (open-source RAG platform on top of Supabase) and **Chroma Cloud** provide free tiers for storing document embeddings and vector search.
-* **Paid:** Tiered pricing based on total vector storage volume and embeddings generated.
-
-
-* **Memgraph Cloud (Graph DB)**
-* **Free Tier:** 1 free trial/community cloud instance for real-time graph storage (an alternative to Neo4j).
-* **Paid:** Starts at **~$0.05/hour** for managed cloud instances.
-
-
-
----
-
-### **4. Ephemeral & Environment-as-a-Service (EaaS)**
-
-*Platforms built specifically for on-demand staging, PR preview environments, and integration testing.*
-
-* **Bunnyshell**
-* **Free Tier:** Free starter tier to create preview environments directly connected to GitHub/GitLab pull requests.
-* **Paid:** Pay-as-you-go per environment-minute (~$0.007/min).
-
-
-* **Uffizzi**
-* **Free Tier:** Open-source platform with a free cloud tier for ephemeral Kubernetes preview environments on pull requests.
-* **Paid:** Usage-based resource charges for persistent cluster environments.
-
-
-
----
-
-### **Master Ecosystem Breakdown**
-
-| Service | Primary Domain | Free Allowance | Paid Starting Price |
-| --- | --- | --- | --- |
-| **Modal** | AI / GPU / Python Workers | **$30/mo credit** | Per-second usage |
-| **Beam.cloud** | Serverless GPU Backends | **10 hours GPU trial** | Pay-as-you-go |
-| **Val Town** | Lightweight JS/TS Backends | **10,000 runs/mo** | $10/mo |
-| **Fastly Compute** | Edge WASM Runtime | **$50/mo credit** | Usage-based |
-| **SurrealDB Cloud** | Multi-Model / Graph DB | **Free Dev Tier** | Usage-based |
-| **Bunnyshell** | PR Preview Environments | **Starter Free Tier** | ~$0.007/env-min |
-
-Here is the final extended breakdown covering remaining niche, specialized, self-hosted, edge, enterprise, and decentralized options across backend, frontend, and databases.
-
----
-
-### **1. Specialized & Alternative Backend Hosts**
-
-* **HelioHost**
-* **Free Tier:** Community-run, non-profit host offering **1 GB of storage**, supporting Python, Node.js, PHP, Java, and ASP.NET along with free MariaDB/PostgreSQL databases.
-* **Catch:** Daily signup limits; requires staying active on forums to prevent account cleanup.
-* **Paid:** One-time donation tiers for additional resources and dedicated hardware.
-
-
-* **Dada Cloud**
-* **Free Tier:** Git-push PaaS tailored for Next.js, FastAPI, static apps, and containerized backends.
-* **Paid:** Pay-as-you-go billing based on active memory/vCPU usage.
-
-
-* **Scaleway (Serverless Functions & Containers)**
-* **Free Tier:** **75,000 GB-seconds of container compute** and 100,000 requests per month free.
-* **Paid:** Ultra-competitive European cloud pricing starting at fractions of a cent per compute hour.
-
-
-* **Alibaba Cloud / Tencent Cloud (International Tiers)**
-* **Free Tier:** Free trials granting 12-month access to Elastic Compute Service (ECS) VMs and serverless function instances for verified international developers.
-* **Paid:** Usage-based pay-as-you-go.
-
-
-
----
-
-### **2. Specialized Frontend & Edge Networks**
-
-* **Fleek (Web3 & IPFS Frontend Hosting)**
-* **Free Tier:** Deploy static sites directly to IPFS and decentralized storage networks (Arweave, Filecoin) with custom domain and SSL support.
-* **Paid:** Pro plan starting at **$20/month** for advanced CDN edge caching and team features.
-
-
-* **Stormkit**
-* **Free Tier:** Specialized hosting for Javascript frontends (Vue, Nuxt, React, Angular) offering 50 GB bandwidth/month and automatic staging deployments.
-* **Paid:** Starts at **$15/month** for team collaboration and self-managed cloud connectors.
-
-
-* **Kinsta (Static Site Hosting)**
-* **Free Tier:** Up to **100 static deployments**, 100 GB bandwidth, and 600 build minutes per month powered by Cloudflare's edge network.
-* **Paid:** Focused on paid managed WordPress and application hosting (starts at **$35/month**).
-
-
-
----
-
-### **3. Niche, Time-Series & Enterprise Databases**
-
-* **YugabyteDB Managed (Distributed SQL)**
-* **Free Tier:** 1 free single-node cluster with **2 vCPU, 4 GB RAM, and 10 GB disk storage** (PostgreSQL-compatible distributed database).
-* **Paid:** Starts at **~$0.25/hour** for multi-region fault-tolerant clusters.
-
-
-* **QuestDB Cloud (Time-Series)**
-* **Free Tier:** High-performance SQL time-series database trial with free execution credits for financial metrics, market data, and IoT telemetry.
-* **Paid:** Instance-based billing starting at **$0.08/hour**.
-
-
-* **SingleStoreDB Cloud**
-* **Free Tier:** **$600 in free compute credits** to run real-time analytical and vector search workloads across unified SQL engines.
-* **Paid:** On-demand credit purchasing.
-
-
-* **Hydra (Columnar Postgres for Analytics)**
-* **Free Tier:** Free developer tier offering open-source columnar PostgreSQL designed for fast aggregate queries and data warehousing.
-* **Paid:** Fully managed production cloud instances.
-
-
-
----
-
-### **4. Decentralized & Peer-to-Peer Backend/Data Platforms**
-
-* **Internet Computer (ICP / Canisters)**
-* **Free Tier:** Developer grants and initial cycles to deploy "canisters" (smart-contract-like persistent WebAssembly backend/frontend units that run forever on-chain).
-* **Paid:** Purchase ICP tokens to convert into execution "cycles" (extremely low ongoing cost).
-
-
-* **GunDB / Ceramic Network**
-* **Free Tier:** 100% open-source, decentralized peer-to-peer graph databases that store data client-side and sync across mesh networks without requiring centralized servers.
-* **Cost:** Free (you run or connect to open peer nodes).
-
-
-
----
-
-### **Grand Overview Matrix**
-
-| Service | Category | Free Allowance | Paid Starting Price |
-| --- | --- | --- | --- |
-| **HelioHost** | Backend / Full-Stack | **1 GB Storage / Full Stack** | One-time donation |
-| **Scaleway** | Serverless Containers | **75k GB-sec/mo** | Pay-as-you-go |
-| **Fleek** | Web3 Static Frontend | **Decentralized CDN / SSL** | $20/mo |
-| **Stormkit** | JS Frontend Hosting | **50 GB Bandwidth/mo** | $15/mo |
-| **YugabyteDB** | Distributed Postgres | **2 vCPU / 4 GB RAM / 10 GB Storage** | Pay-as-you-go |
-| **QuestDB** | Time-Series SQL | **Trial credits** | $0.08/hr |
-| **Internet Computer** | Decentralized WASM Backends | **Free startup cycles** | Usage-based (cycles) |
-
-That pretty much exhausts the mainstream, alternative, edge, and niche landscape for hosting platforms across backends, frontends, and databases!
-
-If we push any further into the edges of infrastructure, we enter **five ultra-niche domains**:
-
----
-
-### **1. Bare-Metal, Micro-VMs & Unmanaged Micro-Hosts**
-
-* **Fly.io Machine API & Firecracker:** Running raw AWS Firecracker micro-VMs programmatically via API for ephemeral background jobs.
-* **SupaSystems / Serv00 / Ct8.pl:** Legacy free shell-account hosting providers (mostly European non-profits offering raw SSH access, persistent Cron jobs, and low-spec background processes).
-
-### **2. Self-Hosted Tunneling & Local-to-Cloud Runtime**
-
-*Instead of hosting code on someone else's server, you run it on your local machine, a Raspberry Pi, or a home server and expose it securely to the web for free.*
-
-* **Cloudflare Tunnels (cloudflared):** Expose local ports (backend/frontend/database) to the internet with custom domains, free SSL, and zero open ports on your router.
-* **ngrok / localtunnel / zrok:** Ephemeral or persistent tunneling services with developer tiers for webhooks and API endpoints.
-
-### **3. Specialized Mobile & Real-Time Sync Backends**
-
-* **Convex:** A reactive backend-as-a-service (BaaS) providing real-time database state sync, background functions, and file storage with a generous always-free tier.
-* **InstantDB / Replicache:** Real-time client-side databases that handle automatic synchronization to relational backends.
-
-### **4. Autonomous AI Agent & Scraping Hosts**
-
-* **Browserless.io:** Cloud-hosted headless Chrome browser instances for automated web scraping, PDF generation, and AI browser actions (free tier offers 1,000 sessions/month).
-* **Apify:** Serverless runtime built specifically for running web crawlers, scrapers, and automation actors (includes $5/month recurring free credit).
-
-### **5. Peer-to-Peer & Decentralized Compute**
-
-* **Akash Network:** A decentralized cloud compute marketplace (Kubernetes on open provider hardware) where running continuous containers often costs ~70–80% less than traditional cloud platforms.
-* **Flux Network:** Decentralized Web3 infrastructure for hosting Docker containers, static sites, and nodes across a globally distributed network.
-
----
-
-
-
+### Fly.io
+
+- There is a Free plan: $5 of monthly usage for a personal organization with a card on file, subject to Machine and
+  volume limits. Usage beyond the allowance moves you to paid Developer usage, so set a billing alert before you rely
+  on "free".
+- Egress depends on region. Outbound data for India/Africa is $0.12/GB, higher than North America/Europe rates. For an
+  India-based user this belongs in every Fly cost estimate: 100 GB of India egress alone is $12.
+
+### Koyeb
+
+- The free web instance has 512 MB RAM, 0.1 vCPU, and 2 GB SSD, in Frankfurt or Washington, D.C. only. That is a demo
+  size, and Koyeb itself positions it as not for production.
+- Paid pricing is per named instance size (nano, micro, and up) and a plan fee may also apply. Quote the exact
+  instance and plan together; a single "from about $X" figure misleads.
+
+### Railway
+
+- The $0 Free plan includes $5 of monthly usage, for services that sleep when idle. There is also a separate 30-day
+  trial grant. Free, Trial, and Hobby are three different things.
+- Always-on needs Hobby or above. Hobby includes $5 of usage; usage beyond that is billed on top. So "$5/month" is a
+  floor with included usage, not a flat rate for any workload.
+
+### Vercel
+
+- Function duration depends on plan: Hobby caps at 300 seconds, Pro/Enterprise normally cap at 800 seconds, and an
+  eligible 1,800-second beta exists. Check which of these your runtime and plan actually get before designing a long
+  tool loop around it.
+- Check the commercial-use restrictions on the free tier before putting a paid product on it.
+
+### Cloudflare
+
+Keep the pieces separate; they are different products with different limits and programming models:
+
+- Static frontend: Pages.
+- Edge API: Workers. On the Free plan, Workers allow 10 ms of CPU time per invocation and 128 MB of memory. That CPU
+  budget decides whether an agent tool loop fits at all — most orchestration code will not, even though waiting on a
+  model API is not CPU time.
+- Stateful agent/session: Durable Objects.
+- Background work: Queues and Workflows.
+- Data: D1 for SQL, R2 for object storage.
+
+Verify subrequest, script-size, and duration limits on the official pricing page for your plan before building on
+Workers.
+
+### Cloud Run
+
+- Billing has two modes, and the free allowance differs by mode. Request-based billing charges around requests and
+  suits bursty, scale-to-zero APIs. Instance-based billing charges for the instance while it runs and is what you need
+  when work continues outside a request, or when you keep minimum instances warm.
+- Minimum instances remove cold starts but also remove "free when idle". Decide that trade-off on purpose, and check
+  egress and region pricing for the region you pick.
+
+### GitHub Actions and Pages
+
+- Standard hosted runners are free for public repositories; private repository usage draws from included compute.
+  (Older text had this backwards.)
+- Actions is CI and scheduled automation, not a general-purpose production host. Using it as an always-on agent
+  backend fights its design and its terms.
+- Pages is fine for a static frontend or docs. Its current bandwidth, site-size, build, and plan restrictions were not
+  verified for this revision, so no numbers are quoted here — check GitHub Docs before relying on a limit.
+
+### AWS, for new accounts
+
+- The free model changed. New customers get credits of up to $200 over six months, with Always Free services separate
+  from that. Old "12-month free EC2/RDS" assumptions may not apply to a new account.
+- Label every AWS service you plan to use as Always Free, credit-funded, or legacy trial, based on your account's
+  creation date and plan, before you design around it.
+
+## Timeout, streaming, and concurrency matrix
+
+Only verified numbers are shown. "Check" means the limit exists, was not verified for this revision, and must be read
+on the official page for your plan before you depend on it. A blank guess would be worse.
+
+| Host | Max request / job duration | Streaming / SSE | WebSockets | Background work | Cold start / sleep | Payload / concurrency |
+|---|---|---|---|---|---|---|
+| Oracle A1 VM | Yours to set | Yes, your proxy config | Yes | Yes, your worker | No sleep; idle reclamation rule above | Yours to set |
+| Render | Check per service type | Check | Check | Worker/cron services | Free services sleep; check current terms | Check |
+| Fly.io | Machine runs until stopped | Yes, your app | Yes, your app | Separate Machine/process | Free allowance limits apply | Check Machine limits |
+| Koyeb free | Check | Check | Check | Check | Demo instance, not production | 512 MB / 0.1 vCPU ceiling |
+| Railway Free | Sleeps when idle | While awake | While awake | Needs always-on plan | Sleeps when idle | Check |
+| Railway Hobby+ | Always-on | Yes, your app | Yes, your app | Worker service | No idle sleep | Check |
+| Vercel Functions | Hobby 300 s; Pro/Ent 800 s; 1,800 s beta if eligible | Check runtime support | Not the model; use a persistent host | Queue/workflow, not the function | Cold starts possible | Check |
+| Cloudflare Workers Free | 10 ms CPU per invocation; 128 MB memory | Check | Check Durable Objects model | Queues / Workflows | Edge, no sleep | Check subrequest limits |
+| Cloud Run | Check timeout setting per service | Check | Check | Instance-based billing or a queue + worker | Scale-to-zero unless min instances set | Check concurrency setting |
+
+Design rule: set your own timeouts below the platform's, and make the agent resumable. A platform timeout should be a
+backstop, never the normal way a run ends.
+
+## Oracle-first recipe
+
+For a personal or small always-on agent, this is the default free path when signup and capacity cooperate.
+
+1. Pick the home region first, close to your users, knowing Always Free resources live only there.
+2. Create one Ampere A1 instance sized within the Always Free total of 2 OCPUs and 12 GB RAM. Leave headroom; do not
+  size the agent, database, and proxy to exactly 100% of the box.
+3. Use an Ubuntu Arm image. Build your container images for Arm, or build on the box; an x86-only image will not run.
+4. Open only the ports you need in the security list / network security group, and mirror that in the host firewall.
+  SSH from your address only where possible; 80/443 for the reverse proxy; database and admin ports never public.
+5. Run the stack with Docker Compose for a single box you manage yourself, or Coolify if you want a small self-hosted
+  PaaS layer (see comparison below). Either way, bind app ports to localhost and put a reverse proxy in front.
+6. Terminate TLS at the reverse proxy with automatic certificates, and redirect HTTP to HTTPS. Keep the agent's own
+  port private.
+7. Back up off the box: database dumps and uploaded files to object storage or another provider, on a schedule, with
+  at least one restore actually tested. The 200 GB block volume is not a backup.
+8. Monitor from outside the box (uptime check, disk and memory alerts) so a dead or reclaimed instance tells you,
+  instead of a user telling you.
+9. Rotate logs. A chatty agent on a fixed disk will fill it; set container log rotation and journal limits on day one.
+10. Know the exit before you need it: the same Compose stack should run on a paid VPS (for example Hetzner) or move to
+  Fly.io or Render as separate services. Keep config in environment variables and data in exportable formats so the
+  move is an afternoon, not a rewrite.
+
+### Oracle bundle: Always Free vs trial
+
+Do not mix these two columns. Trial credits end; Always Free is the only part you can plan a free host around.
+
+| Piece | Always Free (verified 23 Dec 2026) | Trial / paid |
+|---|---|---|
+| Ampere A1 compute | Equivalent of 2 OCPUs, 12 GB RAM total | Larger shapes are paid |
+| Block storage | 200 GB | Beyond that, paid |
+| Home region | Always Free compute and Autonomous Database only in home region | Paid resources follow normal region rules |
+| Autonomous Database | Exists as an Always Free service; shape/storage not re-verified here, check Oracle docs | Paid shapes beyond Always Free |
+| Load balancer, object storage, Vault/secrets, egress, monitoring | Allowances not re-verified for this revision — check the Always Free page before assuming any of them are free | Assume paid until verified |
+| Trial credits | Not Always Free | Time-limited; anything built only on credits stops or bills when they end |
+
+## Data services on the shortlist
+
+Verified 23 Dec 2026. Free database tiers pause, expire, or cap out; read the consequence column before choosing.
+
+| Service | Verified free allowance | Consequence to plan for |
+|---|---|---|
+| Supabase | 500 MB database, 1 GB file storage, 5 GB egress | Pauses after one week of low activity; a paused project is downtime for a bot |
+| Neon | 1 GB storage per Free project, up to 20 GB total, 100 CU-hours per project; paid is usage-based | Scale-to-zero means first-query latency; watch CU-hours and egress, not just storage |
+| Turso | 100 databases, 5 GB storage, 500 million rows read, 10 million rows written; Developer $5.99/month on the monthly pricing page | Fits database-per-agent or database-per-tenant designs; check row-read costs for chatty agents |
+| Upstash Redis | 250 MB data, 500K commands/month, 10 GB monthly bandwidth | Command count, not data size, is usually the ceiling; keep Redis, Vector, QStash, and Workflow as separate decisions |
+
+Render free Postgres is covered above: 30 days, 14-day grace, 1 GB, no backups, demo only.
+
+Whatever you pick: export regularly in an open format, and know how long a restore takes. A free tier you cannot leave
+is a trap, not a saving.
+
+## Queues, durable workflows, and schedulers
+
+Long agent work needs a queue or a durable workflow. The pattern matters more than the vendor:
+
+- The front door validates, stores the job, enqueues it, and returns a job id. The worker does the model calls and
+  tool calls.
+- Every job carries an idempotency key. Retries will happen; a retry must not send the email, charge the card, or post
+  the message twice.
+- Set a max duration and a max attempt count per job type, with backoff between retries.
+- Failed-after-all-retries jobs go to a dead-letter queue or a dead-letter table that a human actually looks at, with
+  the input and error kept for replay.
+- Schedulers only enqueue; they do not do the work themselves. A missed or doubled schedule then becomes a queue
+  problem, which you already handle, instead of a lost or duplicated run.
+- Save progress as you go (step results, tool outputs) so a crashed worker resumes instead of restarting an expensive
+  run from zero.
+
+Options to evaluate against those points, with current pricing and max-duration limits checked on their official pages
+at decision time: Cloud Tasks and Cloud Scheduler, SQS with EventBridge Scheduler, Cloudflare Queues and Workflows,
+Upstash QStash and Workflow, Inngest, Trigger.dev, and Temporal. No prices are quoted here because none were verified
+for this revision.
+
+## Object storage
+
+Files, traces, datasets, and exports belong in object storage, not on a container filesystem and not in the database.
+
+Evaluate S3, Google Cloud Storage, Cloudflare R2, Supabase Storage, and Oracle Object Storage on: storage price,
+egress price (often the real cost), request pricing, lifecycle rules for old traces/exports, signed URLs for private
+downloads, and region. None of those numbers were verified for this revision, so check them on the official page for
+the region you will use. Two rules regardless of vendor: private by default with signed, expiring URLs; and lifecycle
+expiry for logs and traces so storage does not grow forever.
+
+## Secrets and identity, per host class
+
+- Never bake keys into a container image, a repo, or a build argument. Images get copied; repos get cloned.
+- VPS / Oracle: secrets in a root-only env file or Docker secrets, injected at runtime, with file permissions checked.
+  Prefer the cloud's secret manager (for example Oracle Vault) when you need rotation and audit logs — verify its
+  current Always Free status first, per the bundle table.
+- PaaS (Render, Fly.io, Railway, Koyeb): use the platform's secret / environment settings, marked secret where the
+  platform supports it, and never echo environment values into logs or error pages.
+- Cloud Run / AWS: use the platform secret manager plus a dedicated workload identity (service account / IAM role)
+  with least privilege. Do not run as a broad default identity, and do not hand the agent cloud credentials it does
+  not need for its tools.
+- Edge (Cloudflare, Vercel): platform secrets, scoped per environment; preview deployments must not share production
+  secrets or production data.
+- Everywhere: separate keys per environment, a rotation path you have actually used once, and a per-tenant or per-user
+  key for your own agent API so one leaked key can be revoked without downtime.
+
+## Observability and budget alerts
+
+Minimum before a public endpoint:
+
+- Structured logs with a run id, kept somewhere that survives the container, with rotation or retention set.
+- Error alerting and an uptime check from outside the host.
+- Latency and error-rate visibility per route, and token/cost usage per run, so a runaway loop shows up as a number,
+  not a bill.
+- A billing budget with alerts on the hosting account, and a separate spend cap or alert on the model provider.
+  Hosting alerts do not catch model spend, and model caps do not catch egress.
+- Alerts go somewhere a human reads. An alert in an unread inbox is decoration.
+
+## India checklist
+
+For a user or audience in India, check these before committing:
+
+- Region: is there an India region, or is Singapore the nearest? Measure latency to the model API as well as to your
+  users; the agent talks to both.
+- Egress: region-dependent egress can dominate the bill (Fly.io India/Africa outbound is $0.12/GB, verified above).
+  Price egress for the region your users are in, not the cheapest region.
+- Payment: does the provider accept your card, and does it require a card even for the free tier (Fly.io Free and
+  Oracle signup do)? A free tier you cannot sign up for is not free for you.
+- Tax: USD list prices are not the final price. Check GST/VAT treatment and whether you get an invoice your accounts
+  can use.
+- Data residency: if user data must stay in India, that constraint picks the region and may remove free tiers
+  entirely. Decide this before choosing, not after.
+- Support and recovery: account recovery and abuse-appeal paths matter more when the host is free and the account is
+  your only copy.
+
+## Total-cost worked examples
+
+Hosting only; model API cost is always extra. Figures use only the verified claims above, dated 23 Dec 2026. Recheck
+before budgeting.
+
+1. Free demo. Oracle A1 within Always Free (2 OCPUs / 12 GB, 200 GB block) or a sleeping free tier (Railway Free $5
+  usage, Koyeb free instance), plus a free data tier within its limits (Supabase, Neon, Turso, or Upstash as above).
+  Hosting total: $0, inside those allowances. Costs you accept instead: sleep or pause behaviour, capacity and
+  reclamation risk on Oracle, and your own time running the box.
+2. Always-on personal agent. Railway Hobby at $5/month including $5 of usage, with Turso Free or Upstash Free for
+  state: $5/month hosting, plus any usage beyond the included $5, plus egress, plus model API. The Oracle version of
+  the same agent is $0 hosting with the operational risks listed above. That trade — money versus running your own box
+  — is the real decision.
+3. Small production agent. Railway Hobby $5/month (including $5 usage) plus Turso Developer $5.99/month is
+  $10.99/month before overage: worker and database usage beyond the included amount, bandwidth/egress, object storage,
+  logs, and model API are all extra and must be priced on the day. On Fly.io, add India egress at $0.12/GB to whatever
+  Machines and volumes cost. On Render, price web + worker + cron + Postgres + Key Value + bandwidth as one stack; the
+  web service alone is not the bill.
+
+If a worked example needs a number this file does not have verified, that is deliberate: get it from the official
+page, date it, and only then put it in a budget.
+
+## Backup, disaster recovery, and exit
+
+- Every stateful choice needs three answers: how backups happen, how a restore was tested, and how you export
+  everything in an open format.
+- Free tiers with expiry or pause behaviour (Render free Postgres, Supabase pause) need scheduled exports to somewhere
+  you control.
+- Keep the deployment reproducible: image or Compose file, environment variable list (names, not values), DNS, and TLS
+  steps written down. Rebuilding on a new host should not depend on memory.
+- Name the exit host in advance (Oracle to a paid VPS, Fly.io, or Render; a PaaS to a VPS) and keep data formats
+  portable enough that the exit stays cheap.
+
+## Security and abuse gate
+
+Before a public agent endpoint goes live, confirm each of these is either provided by the platform or built into the
+app. Do not assume the platform does it:
+
+- Authentication on every route that can spend model money, with per-user or per-tenant keys and revocation.
+- Rate limits per key and per IP, plus a global spend cap that stops the agent, not just alerts, when hit.
+- Input size limits, output limits, and tool allowlists. The agent's tools are the blast radius.
+- Tenant isolation: one user's data, memory, and files unreachable from another user's session.
+- WAF / bot controls where the platform offers them, and audit logs for tool calls and admin actions.
+- Secrets handling as above; no keys in images, repos, logs, or client-side code.
+
+## CI/CD, previews, rollback, migrations
+
+- Build one immutable image (or platform build) per commit, test it, then promote that same artefact. Rebuilding for
+  production tests a different thing than you tested.
+- Preview environments get their own secrets and throwaway data, never production keys or a production database copy
+  with real user data.
+- Rollback is a traffic shift to the previous known-good version, not a rebuild under pressure. Know the exact command
+  or button before you need it.
+- Database migrations run as a separate, explicit step, backwards compatible where possible, so old and new code can
+  both run during a rollout. Back up before a destructive migration, every time.
+- On a VPS, the same rules apply with Compose: pull the new image, migrate, restart, health-check, and keep the
+  previous image tag ready to restore.
+
+## Tunnels, shared hosting, and self-hosted PaaS
+
+Tunnels (Cloudflare Tunnel, ngrok, and similar) expose a machine you own — often at home — to the internet. That can
+be fine for a demo. For anything public: put authentication/access control in front, expose only the one service,
+rate-limit it, and remember the limits are your power, your ISP, and your home network's security. A tunnel is not a
+production SLA, and an unauthenticated tunnel to an agent with tools is an open door into that machine.
+
+Shared PHP-style hosting is not recommended for agents. Most agent backends need a persistent process, WebSockets,
+queues, or controlled outbound calls, and shared hosting restricts exactly those. It is fine for a static site or a
+simple form; do not build an agent on it.
+
+Self-hosted PaaS tools run on your own VPS (for example the Oracle box). They are not interchangeable:
+
+- Coolify: a fuller PaaS layer with a web UI, Git-based deploys, and managed databases/services on your server(s).
+  More convenience, more moving parts to update and secure; give it real headroom on the box.
+- CapRover: a lighter Docker/Swarm-based PaaS with one-click apps. Simpler to run, smaller ecosystem; you still own
+  updates, backups, and the underlying server.
+- Dokku: a small, Heroku-style layer over Docker on a single host, driven from the command line. Least overhead and
+  least UI; good when one box and a few apps is the whole requirement.
+
+Whichever you choose, you own patching, backups, TLS, and the security of the PaaS itself — an exposed admin panel is
+a target. Plain Docker Compose is also a valid choice and the easiest to move to another host.
+
+## Discontinued — do not deploy new work there
+
+- Glitch project hosting shut down on 8 July 2025.
+- Cyclic shut down in 2024 (announced April, usage turned off May).
+- Fauna's hosted service shut down on 30 May 2025, with accounts and data deleted.
+- AWS App Runner closed to new customers on 30 Apr 2026; AWS points similar container hosting at ECS Express Mode.
+  Price that from current AWS pages if you evaluate it.
+
+These stay in the file only so old guides recommending them are recognised as stale. A platform shutting down is also
+the general lesson: keep exports and an exit path for every host, including the ones above that look permanent.
+
+## Sources
+
+Checked 23 Dec 2026. Recheck before relying on any number.
+
+- Oracle Always Free resources:
+  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm?Highlight=always+free
+- Oracle Free Tier / home region:
+  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm?Highlight=always+free
+- Render hosting cost and free Postgres terms:
+  https://render.com/articles/how-much-does-cloud-application-hosting-cost-for-small-businesses
+- Fly.io pricing: https://docs.fly.io/about/pricing
+- Koyeb instances: https://www.koyeb.com/docs/reference/instances
+- Koyeb pricing FAQ: https://www.koyeb.com/docs/faqs/pricing
+- Railway Free plan: https://docs.railway.com/pricing/free-plan
+- Railway pricing: https://railway.com/pricing
+- Vercel function limits:
+  https://vercel.com/changelog/higher-defaults-and-limits-for-vercel-functions-running-fluid-compute
+- Cloudflare Workers pricing: https://developers.cloudflare.com/workers/platform/pricing
+- GitHub Actions billing: https://docs.github.com/en/billing/concepts/product-billing/github-actions
+- Cloud Run pricing: https://cloud.google.com/run/pricing
+- Supabase pricing: https://supabase.com/pricing
+- Neon plans: https://neon.com/docs/introduction/plans
+- Turso pricing: https://turso.tech/pricing?frequency=monthly
+- Upstash Redis pricing: https://upstash.com/pricing/redis
+- AWS Free Tier: https://aws.amazon.com/free/?loc=1&p=ft&refid=c42697cb-6b4b-43c0-bf86-03596087767b&z=subnav
+- Glitch shutdown: https://blog.glitch.com/post/changes-are-coming-to-glitch
+- AWS App Runner availability change:
+  https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html?tag=macmyths0d-20

@@ -1,12 +1,42 @@
+# Copy to terraform.tfvars and replace the placeholders.
+# Never put a real API key or tenant key in this file: secret values are
+# added to Secret Manager out of band (see README).
 project_id      = "your-gcp-project"
-region          = "us-central1"
+region          = "us-central1" # for India, compare asia-south1 / asia-southeast1
+environment     = "dev"
+owner           = "your-team"
 service_name    = "provider-neutral-agent"
-container_image = "us-central1-docker.pkg.dev/your-gcp-project/agent-images/provider-neutral-agent@sha256:replace-me"
-model_provider  = "gemini"
-model           = "gemini-2.5-flash"
-secret_id       = "provider-api-key"
-enable_redis     = false
-network_name    = "default"
-redis_tier      = "BASIC"
-redis_memory_size_gb = 1
-# Do not put a real secret in this file. Create a Secret Manager version separately.
+container_image = "us-central1-docker.pkg.dev/your-gcp-project/agent-images/provider-neutral-agent@sha256:replace-with-real-digest"
+
+# The provider input is model_provider (provider is reserved by Terraform).
+model_provider = "gemini"
+model          = "gemini-3.8-flash"
+# base_url = "https://your-endpoint.example/v1"  # openai_compatible: ends /v1
+# base_url = "http://10.0.0.5:11434/api"         # ollama: native base ends /api
+
+# private = internal LB ingress (needs LB/IAP/VPC + invoker IAM to reach)
+# public  = internet ingress, app API-key auth + rate limit are the gate
+access_mode     = "private"
+invoker_members = ["user:you@example.com"]
+
+secret_id                       = "provider-api-key"
+secret_version                  = "latest" # pin a number in production
+agent_api_keys_secret_id        = "agent-api-keys"
+agent_api_keys_secret_version   = "latest" # pin a number in production
+rate_limit_requests_per_minute  = 60
+cpu                             = "1"
+memory                          = "1Gi"
+max_instance_request_concurrency = 10
+cloud_run_timeout_seconds       = 300
+min_instance_count              = 0
+max_instance_count              = 10
+deletion_protection             = true
+create_artifact_registry        = false
+
+enable_redis = false
+# When enable_redis = true:
+# network_name    = "default"
+# subnetwork_name = "your-subnetwork"  # required for Direct VPC egress
+# vpc_mode        = "direct"           # preferred; "connector" is legacy
+# redis_tier      = "STANDARD_HA"      # production
+# redis_persistence_mode = "RDB"       # if Redis holds data you cannot lose

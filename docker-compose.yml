@@ -1,61 +1,274 @@
+# Local / single-host stack. Safe defaults: every published port binds to
+# 127.0.0.1 only, API-key auth is required, Redis needs a password, and
+# Grafana refuses to start without an admin password. To expose this on a
+# VPS, put a TLS reverse proxy with authentication in front; do not just
+# change the binds to 0.0.0.0.
+#
+# Required before `docker compose up` (put them in a local .env, never commit):
+#   AGENT_API_KEYS   JSON map tenant -> SHA-256 hash of the tenant API key
+#   REDIS_PASSWORD   long random, URL-safe (it is embedded in REDIS_URL)
+# Optional: PROVIDER/MODEL/BASE_URL, provider API keys (see below),
+#   GF_SECURITY_ADMIN_PASSWORD (required only for --profile monitoring)
+#
+# BASE_URL contract:
+#   PROVIDER=ollama            -> native Ollama API base ending in /api
+#                                 (the app appends /chat)
+#   PROVIDER=openai_compatible -> OpenAI-style base ending in /v1
+#                                 (the app appends /chat/completions)
+# Do not mix them up; /api and /v1 are different contracts.
+#
+# Secrets: provider keys are passed as environment variables because that is
+# what the app reads. Prefer injecting them from your secret manager into
+# the shell/.env at deploy time, keep .env out of git, and never print the
+# environment in logs. Docker/Swarm secrets or a vault sidecar need app
+# support for reading secret files first.
+#
+# Image pins were verified against upstream releases in Dec 2026. Pin by
+# digest in production (docker buildx imagetools inspect <image>) and
+# review pins monthly; tags below are exact versions, never :latest.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+
 services:
   agent:
     build: .
+    image: provider-neutral-agent:local
+    <<: *hardening
     ports:
-      - "${PORT:-8000}:8000"
+      # Localhost only by default. See the header before changing this.
+      - "127.0.0.1:${PORT:-8000}:8000"
     environment:
-      PROVIDER: ${PROVIDER:-ollama}
-      MODEL: ${MODEL:-qwen3}
+      # Default is the offline mock so a copied stack cannot burn provider
+      # quota. For a local model: PROVIDER=ollama plus
+      # `docker compose --profile local-model --profile model-pull up`.
+      PROVIDER: ${PROVIDER:-mock}
+      MODEL: ${MODEL:-gemma4:e4b}
       BASE_URL: ${BASE_URL:-http://ollama:11434/api}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
       MAX_TOKENS: ${MAX_TOKENS:-512}
       REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-60}
-      REQUIRE_API_KEY: ${REQUIRE_API_KEY:-false}
-      AGENT_API_KEYS: "${AGENT_API_KEYS:-{}}"
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # Auth on by default; only turn this off for a throwaway local mock
+      # that is not reachable from any other machine.
+      REQUIRE_API_KEY: ${REQUIRE_API_KEY:-true}
+      AGENT_API_KEYS: "${AGENT_API_KEYS:?set AGENT_API_KEYS to a JSON map of tenant to SHA-256 key hash}"
+      RATE_LIMIT_REQUESTS_PER_MINUTE: ${RATE_LIMIT_REQUESTS_PER_MINUTE:-60}
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0"
     depends_on:
-      ollama:
-        condition: service_started
       redis:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8000')+'/health', timeout=3); sys.exit(0 if r.status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging: *default-logging
+    networks: [frontend, data, monitoring]
     restart: unless-stopped
 
+  # Local model runtime. Behind a profile so cloud-provider deployments do
+  # not pay its RAM/disk cost. Ollama has no built-in auth: it is only on
+  # the internal data network and its port is never published.
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.25
+    profiles: [local-model]
     volumes:
       - ollama-data:/root/.ollama
     expose:
       - "11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          # Size this for your model: weights + KV cache must fit, or the
+          # container gets OOM-killed mid-request. Small models need far
+          # less; large ones need far more (and ideally a GPU).
+          cpus: "4.0"
+          memory: 8G
+    logging: *default-logging
+    networks: [data]
     restart: unless-stopped
 
+  # One-shot model download:
+  #   docker compose --profile model-pull run --rm ollama-pull
+  # Pulling is explicit so first request latency and disk use are a choice,
+  # not a surprise. Check the model's disk/RAM needs before pulling.
+  ollama-pull:
+    image: ollama/ollama:0.40.25
+    profiles: [model-pull]
+    entrypoint: ["ollama"]
+    command: ["pull", "${MODEL:-gemma4:e4b}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    depends_on:
+      ollama:
+        condition: service_healthy
+    logging: *default-logging
+    networks: [data]
+
   redis:
-    image: redis:7.4-alpine
+    # Redis 8.12 line, exact patch pinned. Valkey (valkey/valkey) is a
+    # protocol-compatible BSD-licensed alternative; switching images on an
+    # existing Redis 8 data volume is not a drop-in, so migrate deliberately.
+    image: redis:8.12.2-alpine
+    <<: *hardening
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?set REDIS_PASSWORD}"
+    # Auth + AOF persistence + a hard memory cap. allkeys-lru is right for
+    # conversation/rate-limit data with TTLs; if Redis ever becomes the
+    # source of truth, switch to noeviction and alert on memory instead.
+    # The redis entrypoint chowns /data and drops to the redis user, so it
+    # needs these four capabilities back; everything else stays dropped.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server --appendonly yes
+        --maxmemory ${REDIS_MAXMEMORY:-256mb}
+        --maxmemory-policy allkeys-lru
+        --requirepass "$$REDIS_PASSWORD"
     volumes:
       - redis-data:/data
     expose:
       - "6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+    logging: *default-logging
+    networks: [data]
     restart: unless-stopped
 
   prometheus:
-    image: prom/prometheus:v2.55.1
+    image: prom/prometheus:v3.17.0
     profiles: [monitoring]
+    <<: *hardening
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-2GB}
+      - --web.listen-address=0.0.0.0:9090
     ports:
-      - "9090:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    depends_on:
-      - agent
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/targets.json:/etc/prometheus/targets.json:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+    logging: *default-logging
+    networks: [monitoring]
+    restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.3.0
+    image: grafana/grafana:13.4.0
     profiles: [monitoring]
+    <<: *hardening
+    # Refuse to start without an admin password instead of falling back to
+    # the well-known default. Anonymous access and sign-up are off.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        if [ -z "$$GF_SECURITY_ADMIN_PASSWORD" ]; then
+        echo "GF_SECURITY_ADMIN_PASSWORD must be set for the monitoring profile" >&2;
+        exit 1; fi; exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana-dashboard.json:/etc/grafana/provisioning/dashboards/provider-neutral-agent.json:ro
     depends_on:
-      - prometheus
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+    logging: *default-logging
+    networks: [monitoring]
+    restart: unless-stopped
 
+# Segmented networks: Grafana/Prometheus cannot reach Redis/Ollama, and the
+# data network has no route to the internet.
+networks:
+  frontend:
+  data:
+    internal: true
+  monitoring:
+
+# Volume ownership: if Prometheus/Grafana cannot write their data volume
+# on first start, chown it once (prometheus-data to 65534:65534,
+# grafana-data to 472:472) via a throwaway container.
+#
+# Volume backup notes:
+# - redis-data holds conversations/rate-limit state (AOF). Back it up like
+#   data: `docker run --rm -v <project>_redis-data:/data -v $PWD:/backup
+#   alpine tar czf /backup/redis-data.tgz -C /data .` while Redis is stopped
+#   or after BGSAVE, and test the restore. Or accept losing it and say so.
+# - ollama-data is just downloaded models: re-pull instead of backing up,
+#   unless bandwidth is expensive.
+# - prometheus-data / grafana-data: metrics history and Grafana state.
+#   Dashboards/datasource are provisioned from files, so Grafana loss is
+#   mostly users/preferences; back up prometheus-data if history matters.
 volumes:
   ollama-data:
   redis-data:
+  prometheus-data:
+  grafana-data:

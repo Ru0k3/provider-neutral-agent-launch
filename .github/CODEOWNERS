@@ -1,0 +1,15 @@
+# Default owner for everything; narrower rules below win for their paths.
+* @Ru0k3
+
+# Skill content and its generated root copies
+/SKILL.md @Ru0k3
+/provider-neutral-agent-launch/ @Ru0k3
+/references/ @Ru0k3
+/evals/ @Ru0k3
+
+# Reference service, deployment, and CI
+/examples/ @Ru0k3
+/deploy/ @Ru0k3
+/infra/ @Ru0k3
+/.github/ @Ru0k3
+/tests/ @Ru0k3

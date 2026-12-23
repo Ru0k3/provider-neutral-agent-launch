@@ -1,11 +1,22 @@
 .git
 .github
 .venv
-__pycache__
+**/__pycache__
 .pytest_cache
 .coverage
+*.pyc
+# Secrets and local state must never enter the build context.
 .env
 .env.*
 !.env.example
-*.pyc
+*.pem
+*.key
+secrets/
+# Terraform state can contain sensitive values.
+**/*.tfstate
+**/*.tfstate.*
+**/terraform.tfvars
+# Load-test output and local artifacts.
+loadtest/results*
+*.csv
 tests

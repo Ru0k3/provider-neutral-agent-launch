@@ -1,32 +1,114 @@
+# TEMPLATE — do not apply this file unchanged. Replace every ${...}
+# placeholder, render it to a real file, and validate before applying:
+#
+#   envsubst < service.yaml > /tmp/service.rendered.yaml
+#   grep -n '\${' /tmp/service.rendered.yaml   # must print nothing
+#   gcloud run services replace /tmp/service.rendered.yaml --region "$REGION"
+#
+# Access path: this template defaults to PRIVATE ingress
+# (internal-and-cloud-load-balancing). The service URL will NOT answer a
+# direct curl from your laptop; you need an internal load balancer / IAP /
+# VPC path in front, plus roles/run.invoker for the caller. For the public
+# path instead, set the ingress annotation to "all", keep
+# REQUIRE_API_KEY=true with AGENT_API_KEYS from Secret Manager, and keep
+# rate limiting on. See README.md for both paths.
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
   name: provider-neutral-agent
+  labels:
+    cloud.googleapis.com/location: ${REGION}
   annotations:
     run.googleapis.com/ingress: internal-and-cloud-load-balancing
 spec:
   template:
     metadata:
       annotations:
+        # Scaling annotations in this form are still part of the Cloud Run
+        # YAML schema (checked against Google's YAML reference, Dec 2026).
+        # Verify against current docs when you upgrade tooling; the
+        # service-level run.googleapis.com/minScale|maxScale annotations
+        # are the newer spelling for service-wide bounds.
         autoscaling.knative.dev/minScale: "0"
         autoscaling.knative.dev/maxScale: "10"
+        # "false" = CPU always allocated (needed for background work after
+        # the response, costs more). "true" = CPU only during requests,
+        # the cheaper default for plain request/response agents.
+        run.googleapis.com/cpu-throttling: "true"
+        run.googleapis.com/startup-cpu-boost: "true"
     spec:
-      serviceAccountName: SERVICE_ACCOUNT
+      # Agent calls are long and mostly wait on the provider. Low
+      # concurrency keeps latency predictable; raise it only with load
+      # test evidence. Timeout must cover your slowest legitimate call
+      # (provider timeout + tool calls), not be copied blindly.
+      containerConcurrency: 10
+      timeoutSeconds: 300
+      serviceAccountName: ${SERVICE_ACCOUNT_EMAIL}
       containers:
-        - image: REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/provider-neutral-agent:latest
+        # Pin by digest, never :latest, so rollback is exact:
+        #   REGION-docker.pkg.dev/PROJECT/REPO/provider-neutral-agent@sha256:...
+        - image: ${IMAGE_WITH_DIGEST}
           ports:
             - containerPort: 8000
           env:
             - name: PROVIDER
               value: gemini
             - name: MODEL
-              value: gemini-2.5-flash
+              value: gemini-3.8-flash
+            # BASE_URL only for ollama (native base ending in /api) or
+            # openai_compatible (base ending in /v1). Omit for gemini/claude.
+            # - name: BASE_URL
+            #   value: https://your-endpoint.example/v1
+            - name: REQUIRE_API_KEY
+              value: "true"
+            - name: RATE_LIMIT_REQUESTS_PER_MINUTE
+              value: "60"
+            - name: MAX_TOKENS
+              value: "512"
+            - name: REQUEST_TIMEOUT_SECONDS
+              value: "60"
+            # Tenant key hashes (JSON map tenant -> SHA-256 hash) from
+            # Secret Manager. Pin a version number for production so a
+            # rotation is a reviewed revision change; "latest" is the
+            # convenience option for demos.
+            - name: AGENT_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: agent-api-keys
+                  key: "${AGENT_API_KEYS_SECRET_VERSION}"
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: gemini-api-key
-                  key: latest
+                  key: "${PROVIDER_SECRET_VERSION}"
+            # Shared state for multi-instance history/rate limits, e.g. a
+            # rediss:// URL with AUTH, stored as a secret:
+            # - name: REDIS_URL
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: redis-url
+            #       key: "${REDIS_URL_SECRET_VERSION}"
           resources:
             limits:
               cpu: "1"
-              memory: 512Mi
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 2
+            timeoutSeconds: 3
+            periodSeconds: 5
+            failureThreshold: 12
+          # Liveness is intentionally conservative: it must not kill an
+          # instance that is busy with a long, legitimate agent request.
+          # /health does not depend on the provider, so a failure here
+          # means the process itself is wedged. Widen period/threshold if
+          # your longest request can starve the event loop.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            timeoutSeconds: 3
+            periodSeconds: 30
+            failureThreshold: 3
