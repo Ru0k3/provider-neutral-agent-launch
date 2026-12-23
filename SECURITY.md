@@ -23,16 +23,18 @@ The service in `examples/render-agent/` is a reference implementation, not
 a turnkey production system. What it does enforce:
 
 - Authentication fails closed. With `REQUIRE_API_KEY=true` and no keys
-  configured, or a non-mock provider selected without its key, the service
+  configured, or a non-mock provider selected with no tenant keys configured, the service
   returns `503` instead of serving traffic. Mock mode without auth is for
   local development only.
 - API keys are stored as SHA-256 hashes (`AGENT_API_KEYS`), compared in
   constant time, and scoped to a tenant. Optional `X-Tenant-ID` must match
   the authenticated tenant; `X-User-ID` isolates conversation history per
   user within a tenant.
-- `/metrics` requires a valid key when auth is on. `/health` returns only
+- `/metrics` fails closed: it requires a valid key whenever keys are
+  configured, `REQUIRE_API_KEY=true`, or a real provider is selected. `/health` returns only
   `{"status": "ok"}`.
-- Input size caps, per-tenant rate limiting with `Retry-After`, rate
+- Input size caps, per-tenant+IP and per-tenant+user+IP rate limiting with `Retry-After`
+  (rotating `X-User-ID` does not reset the limit), rate
   limiting of repeated failed authentication, and generic `502` provider
   errors that leak no internal detail.
 - Provider keys travel in headers, never in URLs, and must come from the

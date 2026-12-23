@@ -47,7 +47,8 @@ isolated and easy to clean up:
 
 ```bash
 export LOAD_TEST_API_KEY="a-long-random-test-key"
-export AGENT_API_KEYS="{\"load-test-tenant\":\"$(python scripts/hash_api_key.py "$LOAD_TEST_API_KEY")\"}"
+# Key via stdin, never argv (shell history / process list):
+export AGENT_API_KEYS="{\"load-test-tenant\":\"$(printf %s "$LOAD_TEST_API_KEY" | python scripts/hash_api_key.py)\"}"
 export LOAD_TEST_TENANT="load-test-tenant"
 ```
 

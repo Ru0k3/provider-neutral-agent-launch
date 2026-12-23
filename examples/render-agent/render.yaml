@@ -35,8 +35,9 @@ services:
         value: "3.13.17"
       - key: PROVIDER
         value: mock
-      - key: MODEL
-        value: gemini-3.8-flash
+      # No generic MODEL pin: it would follow a provider switch. Set
+      # GEMINI_MODEL / CLAUDE_MODEL / OLLAMA_MODEL / OPENAI_COMPATIBLE_MODEL
+      # for the provider you actually run, or rely on dated app defaults.
       # Auth is on by default. AGENT_API_KEYS is a JSON map of
       # tenant -> SHA-256 hash of that tenant's API key. Never commit the
       # clear keys; set this in the dashboard (sync: false).

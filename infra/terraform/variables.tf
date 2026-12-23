@@ -64,7 +64,7 @@ variable "model_provider" {
 }
 
 variable "model" {
-  description = "Provider model identifier."
+  description = "Provider model identifier. Must match model_provider; the default is a Gemini model, so change it when you change provider."
   type        = string
   default     = "gemini-3.8-flash"
 }
@@ -75,8 +75,8 @@ variable "base_url" {
   default     = ""
 
   validation {
-    condition     = var.base_url == "" || startswith(var.base_url, "https://") || startswith(var.base_url, "http://10.") || startswith(var.base_url, "http://172.") || startswith(var.base_url, "http://192.168.")
-    error_message = "base_url must be https://, or http:// only to a private RFC1918 address. Bearer keys must not cross the internet in plaintext."
+    condition     = var.base_url == "" || startswith(var.base_url, "https://") || startswith(var.base_url, "http://localhost") || startswith(var.base_url, "http://127.0.0.1") || startswith(var.base_url, "http://ollama") || startswith(var.base_url, "http://host.docker.internal")
+    error_message = "base_url must be https://, or http:// only to loopback or an exact compose service name (the app rejects plain http to private IPs at startup). Bearer keys must not cross the internet in plaintext."
   }
 
   validation {

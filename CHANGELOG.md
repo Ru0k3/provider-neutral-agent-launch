@@ -3,10 +3,79 @@
 All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The
-skill frontmatter `version`, `pyproject.toml`, and this file move together;
+skill frontmatter `metadata.version`, `pyproject.toml`, and this file move together;
 a test enforces that they match.
 
 ## [Unreleased]
+
+## [2.1.0] - 2026-12-23
+
+A coverage and usability release: the skill now guides the conversation
+instead of handing over a form, the platform references cover more ground
+with dated sources, and the test suite reaches the paths it used to skip.
+
+### Added
+
+- Interactive intake in the skill: inspect the repo and context before
+  asking, then one decision at a time — why it matters, 2–4 concrete
+  options with trade-offs, a marked recommended default, and an escape
+  ("you decide" logs an assumption and moves on). Answers branch what
+  comes next (free-only, sensitive data, write tools, real-time, batch),
+  progress is shown as "Decision N of ~M", and intake ends with a
+  confirm-back card and an assumptions log before anything is built.
+- Wider platform coverage in the references, verified against official
+  sources on 23 Dec 2026 (50+ named providers, hosts, and data services):
+  OpenAI, Anthropic Claude, Google Gemini, Mistral, Ollama, vLLM,
+  Cohere, xAI, DeepSeek, Groq, Together, Fireworks, Cerebras, SambaNova,
+  Cloudflare Workers AI, LM Studio, and llama.cpp; OpenRouter and
+  Hugging Face Inference Providers labelled as aggregators; the
+  Bedrock / Azure OpenAI / Vertex AI platform axis; and hosting from
+  Oracle Cloud Always Free, Render, Fly.io, Koyeb, Railway, Vercel,
+  Cloudflare, and Cloud Run to Northflank, Modal, Hetzner, DigitalOcean,
+  Azure Container Apps/Functions, AWS ECS/Fargate/Lightsail/Lambda,
+  Netlify, Replit, Hugging Face Spaces, and self-hosted Coolify/Dokku/
+  CapRover, plus Supabase/Convex/Trigger.dev/Inngest as state and jobs
+  layers and a discontinued list (Glitch, Cyclic, Fauna, App Runner for
+  new customers, Deno Deploy) so stale guides are recognised as stale.
+  Figures that could not be verified say "check current pricing".
+- Copy-and-fill templates (layout, assumptions log, decision record,
+  cost worksheet, `.env.example`, eval cases, launch checklist, incident
+  runbook), three worked examples, a failure-mode library, decision aids
+  (cost model, sizing, provider-switch drill, exit plans), and a
+  build-sheet validator script.
+- Skill self-evals expanded to 64 cases: trigger should/should-not/
+  clarify, scripted intake, and platform-choice reasoning, with a
+  CI-wired checker.
+- Test coverage: 120 → 1,509 passing tests. Branch coverage on the example
+  service 76% → 97%; `scripts/` joined the coverage source (95% total)
+  and the CI floor rose from 75 to 93.
+
+### Changed
+
+- README rewritten as a landing page: one-line promise, before/after
+  contrast, who it is for and not for, a 2-minute quickstart (install,
+  first prompt, interactive-question demo, mock-mode run), a flow
+  diagram, a platform matrix that separates what the skill covers from
+  what the reference service implements, and an honest-limits section.
+- Freshness discipline stated everywhere it matters: model IDs, prices,
+  quotas, and platform limits in the references are dated claims to
+  re-verify on the official source, and claims that no longer verify get
+  deleted rather than reworded.
+
+### Fixed
+
+Bugs the new tests exposed, each kept as a regression test: base-URL
+validation bypasses (IPv6 literals over plain http, trailing-dot and
+IPv4-mapped metadata hosts, invalid ports); a stale Redis client after a
+failed rebuild; corrupt stored history/counters crashing instead of
+starting fresh or returning 503; history trimming and truncation
+inconsistencies; tool arguments reaching handlers without schema
+validation; the tool loop executing tools the caller never selected;
+structured output returned without schema validation; an expired
+deadline silently replaced; unknown providers raising `KeyError`;
+streaming output caps discarding the done/usage event; provider-raw
+`finish_reason` values (`STOP`, `end_turn`) instead of one neutral
+vocabulary; and `/metrics` staying open when API keys were configured.
 
 ## [2.0.0] - 2026-12-23
 

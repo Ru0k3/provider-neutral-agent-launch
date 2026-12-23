@@ -8,13 +8,13 @@ rule_files:
 scrape_configs:
   - job_name: provider-neutral-agent
     metrics_path: /metrics
-    # /metrics reveals traffic, provider, error, and token patterns. It must
-    # stay on a private network or behind auth. If the app is configured
-    # with a metrics token, uncomment one of these and mount the secret:
-    # bearer_token_file: /etc/prometheus/metrics-token
-    # basic_auth:
-    #   username: prometheus
-    #   password_file: /etc/prometheus/metrics-password
+    # /metrics reveals traffic, provider, error, and token patterns and
+    # fails closed: it needs the app's X-API-Key header whenever keys are
+    # configured. Prometheus cannot send a custom header from a secret
+    # file in every version, so scrape through a private network, a
+    # header-injecting proxy, or your Prometheus version's http_headers
+    # support with a dedicated metrics tenant key. Bearer/basic auth
+    # alone will get 401 from this app.
     # Targets come from targets.json so the host/port can be templated per
     # deployment (envsubst, config management, service discovery) without
     # editing this file. In compose it points at agent:8000.

@@ -78,7 +78,7 @@ def test_ollama_ndjson_stream(app_mod, monkeypatch):
 
 
 def test_openai_compatible_sse_stream(app_mod, monkeypatch):
-    monkeypatch.setenv("BASE_URL", "http://example/v1")
+    monkeypatch.setenv("BASE_URL", "https://example.com/v1")
     lines = [
         b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
         b'data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}],'
@@ -99,7 +99,7 @@ def test_openai_compatible_sse_stream(app_mod, monkeypatch):
 def test_malformed_sse_lines_do_not_crash_stream(app_mod, monkeypatch, provider):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
     monkeypatch.setenv("GEMINI_API_KEY", "key")
-    monkeypatch.setenv("BASE_URL", "http://example/v1")
+    monkeypatch.setenv("BASE_URL", "https://example.com/v1")
     lines = [
         b": keep-alive comment\n\n",
         b"data: {not json\n\n",

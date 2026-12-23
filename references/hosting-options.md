@@ -12,6 +12,11 @@ budget without that recheck.
 Model API cost is separate from hosting cost throughout. An agent can have free hosting and still have a large model
 bill.
 
+Read when: choosing where the agent runs, pricing a deployment, or planning an exit from a host. Contents:
+workload shapes, the shortlist, more verified hosts, timeout/streaming matrix, Oracle recipe, data services,
+queues and schedulers, storage, secrets, observability, India checklist, total-cost examples, backup and exit,
+security gate, CI/CD, tunnels and self-hosted PaaS, discontinued platforms, sources.
+
 ## Start with the workload, not the platform
 
 Pick the row that matches what your agent actually does. Most real agents need two rows: a front door that answers
@@ -129,6 +134,85 @@ Workers.
   from that. Old "12-month free EC2/RDS" assumptions may not apply to a new account.
 - Label every AWS service you plan to use as Always Free, credit-funded, or legacy trial, based on your account's
   creation date and plan, before you design around it.
+
+
+### More verified hosts (checked 23 Dec 2026, official docs/pricing)
+
+Shortlist additions first, then the rest. A figure is quoted only where the official page stated it on that date;
+anything else says check current pricing.
+
+- **Northflank** — container PaaS, or bring your own cloud. Sandbox is free and always-on (2 services, 2 jobs,
+  1 database, up to $20/month of resources), but a payment method is required and it is positioned for evaluation,
+  not production. Persistent volumes exist; bring-your-own-cloud can land in GCP Mumbai/Delhi. Exit cost is low to
+  medium: it is plain containers. A real shortlist option when free tiers that sleep do not fit.
+- **Modal** — Python serverless, good for GPU, batch, sandboxes, and cron. Starter has no monthly fee and includes
+  $30/month of compute and 1 TiB egress; model APIs bill separately. Scale-to-zero with roughly 1-2 s spin-up, and
+  about 60 s of idle tail is billed. Volumes give persistent storage; durable storage is US-based and no India compute
+  was verified. Medium exit cost: your code adopts Modal's decorators.
+- **Hetzner Cloud** — paid VPS, no free tier shown. On 23 Dec 2026 the official Regular Performance page showed every
+  plan as currently unavailable and prices did not render, so do not name it as your exit host without rechecking
+  availability and current pricing. No India region; Singapore is nearest, with much lower included traffic.
+  Persistent NVMe, easy exit.
+- **DigitalOcean App Platform** — services, workers, and jobs. Free is static sites only (up to 3 apps, 1 GiB each);
+  paid compute starts at $5/month. Dynamic apps run in Bangalore (BLR) and Singapore. Persistent disk was not
+  verified, so plan on an external database/storage. Autoscaling on dedicated CPU starts at $29/month.
+- **Azure Container Apps** — Consumption plan free grant per subscription per month: 180,000 vCPU-seconds,
+  360,000 GiB-seconds, 2M requests. Scale-to-zero, plus scheduled/event jobs. India regions exist; verify this
+  service is available in the region you pick. Persistent disk and egress were not verified; check current pricing.
+- **Azure Functions** — for new work use Flex Consumption: 250,000 executions plus 100,000 GB-seconds free per month
+  per subscription, paid subscriptions only. The legacy Consumption grant is larger but Linux there is retired/legacy;
+  do not quote it for a new Linux agent. HTTP responses cap at 230 seconds even when the function timeout is longer.
+  Temp storage only.
+- **AWS ECS/Fargate** — no free allowance shown. Per-second vCPU/memory billing, smallest 0.25 vCPU / 0.5 GB, Spot is
+  interruptible. 20 GB ephemeral storage included, up to 200 GB paid. Mumbai, Hyderabad, and Singapore are supported.
+  Price the whole stack: load balancer, NAT, public IPv4, logs, and egress often cost more than the task.
+- **Amazon Lightsail** — fixed VPS bundles; Linux with public IPv4 from $5/month. A Mumbai region exists, but the
+  transfer allowance there is halved. The pricing page did not state a free amount or duration, so none is quoted.
+- **AWS Lambda** — 1M requests plus 400,000 GB-seconds per month free. Max timeout 900 seconds; ephemeral storage
+  512 MB included, up to 10,240 MB. The surrounding services (API front door, queues, logs, egress) are not free.
+- **AWS App Runner** — discontinued for new customers. Existing customers continue, with no new features. The
+  replacement is ECS Express Mode: no extra Express charge, but you pay the underlying Fargate, load balancer, and
+  egress. Do not start new work on App Runner.
+- **Cloud Run, gaps filled** — request-based free allowance: 180k vCPU-seconds, 360k GiB-seconds, 2M requests.
+  Instance-based billing and Jobs: 240k vCPU-seconds and 450k GiB-seconds. Mumbai, Delhi, and Singapore regions
+  exist. Idle minimum instances still bill. Timeout, WebSocket, disk, and egress figures were not verified in this
+  pass; check current pricing/docs.
+- **Netlify** — credit-based pricing. Free is $0 with 300 credits/month as a hard cap; projects pause when credits run
+  out. Deploys, bandwidth, requests, and compute all draw from the same pool. Background Functions run up to 15
+  minutes async with no streaming; Scheduled Functions cap at 30 seconds. No persistent disk. Fine for a frontend
+  plus light functions; not an always-on bot host.
+- **Replit Deployments** — Autoscale sleeps after 15 minutes idle; Reserved VM is the always-on paid option; there
+  are also Scheduled and Static deployments. Starter can publish 1 app, but publishing is metered and there is no
+  free always-on VM. Check current docs for region and persistence before relying on either.
+- **Hugging Face Spaces** — static Spaces are free. Creating Gradio/Docker compute Spaces now requires a paid plan;
+  free personal accounts in good standing can have up to 2 ZeroGPU Gradio Spaces. Free hardware sleeps, disk is not
+  persistent, and outbound ports are limited. Demo only, not a production host.
+- **Kaggle and Colab** — batch training/evals only, not hosting. Kaggle GPU is roughly 30 hours/week and floats;
+  Colab free limits are unpublished and fluctuate, max session 12 hours, with idle timeout and VM deletion. Colab
+  free terms ban web-service, SSH, and UI-bypass use. Never put a live agent endpoint on either.
+- **Deno Deploy** — discontinued: shutting down April 2027 after the Cloudflare announcement of 9 Oct 2026. Do not
+  deploy new work there; export any KV data.
+- **Alibaba Function Compute** — checked and rejected for this revision: official pricing and billing docs conflict
+  on the billing model and free quota. Re-verify before recommending it.
+
+### State and jobs layers (not hosts by themselves)
+
+These pair with a host above; they do not replace one.
+
+- **Supabase** — backend/state layer with a Mumbai (ap-south-1) region. Free: 2 projects, 500 MB database, 1 GB
+  storage, 5 GB egress, Edge Functions 500k invocations/month. Free projects pause after about a week of low
+  activity. Edge limits: 256 MB memory, 2 s CPU, 150 s wall clock on Free.
+- **Convex** — reactive TypeScript backend. Free hard caps: 1M function calls, 20 GB-hours of action compute,
+  0.5 GB database, 1 GB files. No sleep, but small action memory. India region not verified. Medium-high exit cost:
+  your data layer is Convex-shaped.
+- **Trigger.dev** — durable jobs. Free is $0 plus $5 credits, 20 concurrent production runs, 1-day logs, no max run
+  duration; waits checkpoint instead of billing compute. Strong shortlist add for long agent jobs.
+- **Inngest** — durable jobs. Free: 50k executions/month, 5 concurrent steps; it pauses at quota and still needs a
+  host for your functions. Step ceiling is 2 hours, and your host limit wins if it is lower.
+- **Coolify / Dokku / CapRover** — free, open-source self-hosted PaaS on your own VPS or Oracle instance. Persistent
+  Docker volumes are node-local; region is wherever your server is, which is good for India residency control.
+  Lowest exit cost of anything here, and you own patching, TLS, backups, and admin security. See the self-hosted
+  PaaS section below.
 
 ## Timeout, streaming, and concurrency matrix
 
@@ -364,6 +448,7 @@ a target. Plain Docker Compose is also a valid choice and the easiest to move to
 - Glitch project hosting shut down on 8 July 2025.
 - Cyclic shut down in 2024 (announced April, usage turned off May).
 - Fauna's hosted service shut down on 30 May 2025, with accounts and data deleted.
+- Deno Deploy is shutting down in April 2027 (Cloudflare announcement, 9 Oct 2026); export KV data and move.
 - AWS App Runner closed to new customers on 30 Apr 2026; AWS points similar container hosting at ECS Express Mode.
   Price that from current AWS pages if you evaluate it.
 
@@ -375,9 +460,9 @@ the general lesson: keep exports and an exit path for every host, including the 
 Checked 23 Dec 2026. Recheck before relying on any number.
 
 - Oracle Always Free resources:
-  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm?Highlight=always+free
+  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm
 - Oracle Free Tier / home region:
-  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm?Highlight=always+free
+  https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm
 - Render hosting cost and free Postgres terms:
   https://render.com/articles/how-much-does-cloud-application-hosting-cost-for-small-businesses
 - Fly.io pricing: https://docs.fly.io/about/pricing
@@ -392,9 +477,14 @@ Checked 23 Dec 2026. Recheck before relying on any number.
 - Cloud Run pricing: https://cloud.google.com/run/pricing
 - Supabase pricing: https://supabase.com/pricing
 - Neon plans: https://neon.com/docs/introduction/plans
-- Turso pricing: https://turso.tech/pricing?frequency=monthly
+- Turso pricing: https://turso.tech/pricing
 - Upstash Redis pricing: https://upstash.com/pricing/redis
-- AWS Free Tier: https://aws.amazon.com/free/?loc=1&p=ft&refid=c42697cb-6b4b-43c0-bf86-03596087767b&z=subnav
+- AWS Free Tier: https://aws.amazon.com/free/
 - Glitch shutdown: https://blog.glitch.com/post/changes-are-coming-to-glitch
 - AWS App Runner availability change:
-  https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html?tag=macmyths0d-20
+  https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html
+- More verified hosts and layers (23 Dec 2026): official pricing/docs pages of Hetzner Cloud
+  (hetzner.com/cloud/regular-performance, docs.hetzner.cloud/whats-new), DigitalOcean App Platform,
+  Azure Container Apps, Azure Functions, AWS ECS/Fargate, Amazon Lightsail, AWS Lambda, Netlify, Modal,
+  Replit Deployments, Northflank, Hugging Face Spaces, Kaggle, Google Colab, Supabase, Convex,
+  Trigger.dev, and Inngest. Figures quoted above are only those those pages stated on that date.

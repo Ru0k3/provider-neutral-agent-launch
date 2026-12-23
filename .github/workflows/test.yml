@@ -99,9 +99,9 @@ jobs:
       - name: Run tests with coverage floor
         run: >-
           pytest -m "not integration" -q
-          --cov=examples/render-agent
+          --cov=examples/render-agent --cov=scripts
           --cov-report=xml --cov-report=term-missing
-          --cov-fail-under=75
+          --cov-fail-under=93
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7

@@ -53,7 +53,9 @@ services:
       # quota. For a local model: PROVIDER=ollama plus
       # `docker compose --profile local-model --profile model-pull up`.
       PROVIDER: ${PROVIDER:-mock}
-      MODEL: ${MODEL:-gemma4:e4b}
+      # No generic MODEL default: it would follow you across providers.
+      # Pin per provider instead (OLLAMA_MODEL, GEMINI_MODEL, ...).
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:e4b}
       BASE_URL: ${BASE_URL:-http://ollama:11434/api}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

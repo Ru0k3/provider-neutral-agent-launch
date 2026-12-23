@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "provider-neutral-agent-launch"
-version = "2.0.0"
+version = "2.1.0"
 description = "Provider-neutral skill and reference service for designing, testing, deploying, and operating AI agents without locking into one model vendor or host."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -78,11 +78,11 @@ warn_unused_ignores = true
 check_untyped_defs = false
 
 [tool.coverage.run]
-source = ["examples/render-agent"]
+source = ["examples/render-agent", "scripts"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 75
+fail_under = 93
 show_missing = true
 skip_covered = false
 exclude_lines = [

@@ -36,6 +36,15 @@ Companion reference: `structured-output-and-tools.md` covers schema
 dialects, strict modes, and tool-call wire shapes in depth. This file
 covers which surface to use, what differs, and what to record.
 
+Read when: choosing a provider, mapping a new endpoint onto the neutral
+contract, or checking whether a capability claim survives a provider
+switch. Contents: neutral contract, capability matrix, first-party
+providers (OpenAI, Claude, Gemini), Ollama, vLLM, Mistral, the wider
+verified provider set, cloud platforms (Bedrock/Azure/Vertex), MCP/A2A,
+cross-cutting contracts, build sheet, migration checklist, sources.
+Read only the section for the provider in front of you; this file is long
+on purpose and is not meant to be loaded whole.
+
 ## 1. The neutral contract
 
 Keep one application boundary. Every adapter — hosted API, agent SDK,
@@ -464,22 +473,114 @@ owns the loop, tools, state, and auth in front of it.
   the reason for choosing Mistral; do not assume from headquarters
   location.
 
-## 9. Other local/hosted options — explicit scope
+## 9. Wider verified provider set (checked 23 Dec 2026, official docs)
 
-This reference verifies, as of 23 Dec 2026: OpenAI, Anthropic Claude,
-Google Gemini, Ollama (local + Cloud), vLLM, and Mistral, plus the
-cloud platforms in §10.
+Everything in this section was verified against the provider's own docs
+on 23 Dec 2026. No model IDs, prices, quotas, or context sizes are
+quoted; those change and must be read at launch. "OpenAI-compatible"
+below always means the Chat Completions shape at the stated base URL,
+which the example app reaches with `PROVIDER=openai_compatible` plus
+`BASE_URL` and `OPENAI_COMPATIBLE_API_KEY`. Compatibility is a wire
+shape, not a behaviour promise: strict schemas, tool choice, usage
+fields, and error shapes still diverge per endpoint + model, so
+contract-test the exact pair.
 
-Everything else — other hosted APIs and gateways/routers, other local
-runtimes (llama.cpp, SGLang, LM Studio, MLX, etc.), and aggregator
-endpoints — is **out of scope until verified the same way**: official
-docs read, capability matrix filled, contract tests passing on the
-exact endpoint + model. Gateways deserve special care: they add a
-second retention/auth/failure domain, may drop strict-schema or
-reasoning fields, and their "compatible" claim covers the least common
-denominator. If a gateway is chosen, it gets its own matrix column and
-its own ZDR/region evidence; the underlying provider's terms do not
-automatically flow through.
+### Hosted APIs with their own shape
+
+- **Cohere** — native Chat API v2, plus an OpenAI Compatibility API at
+  `https://api.cohere.ai/compatibility/v1`. The compatibility surface is
+  a subset: no `parallel_tool_calls`, `store`, `metadata`, `n`, or
+  `service_tier`. Native tool use returns a plan, calls, and citations.
+  Structured output takes a JSON schema; strict tools are v2 only.
+  Streaming is typed events natively, chunks on the compatibility API.
+  The native REST base URL was not verified in this pass; check docs.
+- **xAI** — Responses API is the recommended surface; Chat Completions is
+  deprecated/legacy. Official docs fetched on 23 Dec 2026 showed
+  `https://api.grok.com/v1`; the older `api.x.ai` host was not verified,
+  so check current docs before hard-coding either. Bearer key auth.
+  Function tools are client-side; web/X search, code execution, and MCP
+  are server-side tools and are a different trust decision. Structured
+  output uses `text.format`; tool arguments strictly conform, but some
+  schema keywords are accepted without being enforced. `store` defaults
+  to true on Responses; decide retention on purpose.
+- **DeepSeek** — OpenAI-compatible Chat at `https://api.deepseek.com`.
+  Anthropic-format and Responses-format surfaces are also documented;
+  deferred tools are not on Chat. Strict tool schemas are beta only, via
+  `https://api.deepseek.com/beta`. Final-answer structured output is
+  JSON mode only: valid syntax, not schema conformance, and blank
+  content is possible, so validate locally and retry. Streaming and raw
+  auth-header details were not verified in this pass; check docs.
+
+### OpenAI-compatible hosted endpoints
+
+- **Groq** — `https://api.groq.com/openai/v1`, bearer key. Responses is
+  not stateful yet. Tool support is per model. Strict structured output
+  covers only a small model subset; the default is best-effort, and
+  other models offer JSON-object mode only. Streaming is SSE. Do not
+  claim strict schemas on Groq without naming the model.
+- **Together AI** — `https://api.together.ai/v1`, namespaced model IDs.
+  Tools and structured output are per catalog model; some models support
+  regex-constrained output. Reasoning fields and usage locations vary by
+  model, and several OpenAI fields are accepted but ignored, so probe
+  before relying on one.
+- **Fireworks AI** — `https://api.fireworks.ai/inference/v1`. Chat,
+  Responses, and Anthropic-compatible surfaces are separate columns with
+  separate behaviour. Tools are per model. Structured output supports
+  JSON schema/object plus BNF grammar. Streaming is SSE with semantic
+  events on some surfaces.
+- **Cerebras** — `https://api.cerebras.ai/v1`. Shared and dedicated
+  endpoints are separate columns (dedicated uses its own endpoint ID).
+  Tools and strict mode are per model; tools plus `response_format`
+  together are model-dependent and rejected on some models. Watch role
+  hierarchy remapping: system/developer/user precedence may not match
+  OpenAI's.
+- **SambaNova** — `https://api.sambanova.ai/v1`. Chat plus stateless
+  Responses, client tools only. Tool support covers a short model list.
+  `strict: true` is accepted but has no behavioural impact today, so
+  treat structured output as best-effort and validate locally.
+- **Cloudflare Workers AI** — Worker binding `env.AI.run`, or REST at
+  `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1`
+  with `@cf/...` model IDs. Responses exists only for GPT-OSS models and
+  does not stream. JSON Mode covers a short model list, gives no
+  guarantee, and does not stream. Tools are a per-model flag.
+
+### Aggregators and gateways (label them as such)
+
+An aggregator adds a second auth, retention, and failure domain. Its
+"compatible" claim covers the least common denominator, and the
+underlying provider's terms do not flow through automatically. Pin the
+underlying provider/endpoint for anything schema-critical.
+
+- **OpenRouter** — aggregator/gateway, not a model provider.
+  `https://openrouter.ai/api/v1`, with routing, fallback, and a provider
+  object per request. Tool and structured-output enforcement vary by
+  the endpoint actually serving you; pin the provider and set
+  `require_parameters` when a schema must hold.
+- **Hugging Face Inference Providers** — aggregator/router at
+  `https://router.huggingface.co/v1`, fine-grained HF token auth. Model
+  IDs take a suffix: `:fastest`, `:cheapest`, or `:<provider>`. Per HF
+  docs, language-model routing is currently powered by OpenRouter, so
+  you may have two aggregators in series. Capability is a model +
+  provider pair; pin the provider.
+
+### Local runtimes beyond Ollama/vLLM
+
+- **LM Studio** — local server at `http://localhost:1234` with OpenAI,
+  Anthropic, and native surfaces. Auth is off by default; enable a token
+  before any network exposure. Tool calls are parsed from model text,
+  and a parse failure silently returns plain text, so a missing tool
+  call is not proof the model chose not to call. Structured output is
+  grammar/Outlines-based and model + engine dependent.
+- **llama.cpp server** — self-hosted OpenAI, Anthropic, and native
+  routes. Loopback by default; the current README port is 9931, so pin
+  your build instead of assuming 8080. No auth by default; `--api-key`
+  sets shared keys. Structured output is grammar-constrained. Do not
+  claim strong OpenAI compatibility; contract-test your build.
+
+Anything not listed here or in §§3-8 and §10 is unverified for this
+revision: read its official docs, fill a capability-matrix column, and
+pass contract tests on the exact endpoint + model before recommending
+it. SGLang and MLX remain in that unverified bucket.
 
 ## 10. Platform axis: Bedrock / Azure / Vertex (and peers)
 
@@ -487,25 +588,42 @@ Provider ≠ platform. The same model family on a cloud platform is a
 different column: different auth (IAM / Entra ID / Google IAM),
 regions and residency, quotas, pricing, feature timing, and support.
 
-- **Amazon Bedrock** (Claude and other families): Converse API and
-  model-native invoke paths differ (e.g. tool search, caching
-  breakpoints `cachePoint` vs `cache_control`, structured outputs,
-  server tools). Feature availability lags or differs from first-party
-  Anthropic per feature — check the official platform-availability
-  table for every feature you use; never assume same-day parity.
-  Anthropic-operated offerings on AWS, where available, are yet
-  another column with different parity.
-- **Microsoft Azure / Foundry** (OpenAI and Claude families):
-  deployment-based model access, Entra ID auth, data-zone/residency
-  options, and per-deployment quotas. Responses/Chat availability,
-  hosted tools, and structured-output combinations (e.g. strict +
-  parallel calls) vary by model/deployment — verify per deployment.
-  Claude on Foundry splits further by hosting arrangement for some
-  features (server tools, skills) — verify which you have.
-- **Google Vertex AI** (Gemini and Claude families): project/location
-  IAM auth, VPC controls, regional endpoints; Gemini surface
-  availability and Claude feature parity both need per-feature checks
-  (see §5).
+- **Amazon Bedrock** (Claude and other families): native Converse /
+  ConverseStream, plus OpenAI-compatible Chat/Responses on the
+  `bedrock-runtime` or `bedrock-mantle` endpoints; prefix and quotas are
+  per model. Auth is SigV4 IAM or a Bedrock API key. Converse supports
+  tools; structured output uses constrained decoding and composes with
+  strict tool use, over a schema subset; check `stopReason`. Streaming
+  is ConverseStream. Model-native invoke paths differ from Converse
+  (e.g. tool search, caching breakpoints `cachePoint` vs
+  `cache_control`, server tools). Feature availability lags or differs
+  from first-party Anthropic per feature — check the official
+  platform-availability table for every feature you use; never assume
+  same-day parity. Anthropic-operated offerings on AWS, where
+  available, are yet another column with different parity.
+- **Microsoft Azure OpenAI / Foundry** (OpenAI and Claude families):
+  deployment-based model access; the deployment name goes in `model`.
+  OpenAI-shaped v1 base URL:
+  `https://<resource>.openai.azure.com/openai/v1/`. Entra ID auth is
+  recommended; API keys also work. Responses is the recommended surface,
+  Chat Completions also exists. Function calling supports strict mode.
+  Structured outputs do not combine with parallel function calls; set
+  `parallel_tool_calls: false`. Streaming exists on both surfaces.
+  Data-zone/residency options and per-deployment quotas apply;
+  Responses/Chat availability, hosted tools, and feature parity vary by
+  model/deployment/region — verify per deployment. Claude on Foundry
+  splits further by hosting arrangement for some features (server
+  tools, skills) — verify which you have.
+- **Google Vertex AI** (Gemini and Claude families): native
+  GenerateContent and Interactions surfaces, plus an OpenAI-compatible
+  Chat layer. Auth is IAM/ADC bearer tokens; on the compatible layer,
+  token refresh is the adapter's job. Function calling is supported.
+  Structured output needs both `responseMimeType: application/json` and
+  `responseSchema`, over a schema subset; some fields are silently
+  ignored and truncation is a real risk, so validate locally. Streaming
+  exists on native and compatible surfaces. Project/location IAM, VPC
+  controls, and regional endpoints apply; Gemini surface availability
+  and Claude feature parity both need per-feature checks (see §5).
 - For every platform column record: who is the data processor, where
   prompts/outputs/files/traces are stored, ZDR-equivalent terms,
   whether the model provider sees the data, support/SLA owner, and
@@ -1004,7 +1122,7 @@ these pages move.
 - OpenAI: conversation state —
   https://developers.openai.com/api/docs/guides/conversation-state
 - OpenAI: Responses API rationale —
-  https://developers.openai.com/blog/responses-api?site_locale=en
+  https://developers.openai.com/blog/responses-api
 - Anthropic: structured outputs (combine JSON outputs + strict tools) —
   https://platform.claude.com/docs/en/build-with-claude/structured-outputs/combine-with-strict-tool-use
 - Anthropic: Agent SDK overview (incl. Managed Agents comparison) —
@@ -1012,11 +1130,11 @@ these pages move.
 - Anthropic: tool use with prompt caching —
   https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-use-with-prompt-caching
 - Anthropic: batch processing —
-  https://platform.claude.com/docs/en/build-with-claude/batch-processing?adset_id=205017641201
+  https://platform.claude.com/docs/en/build-with-claude/batch-processing
 - Anthropic: features overview —
   https://platform.claude.com/docs/en/build-with-claude/overview
 - Google: Gemini function calling (IDs, thought signatures) —
-  https://ai.google.dev/gemini-api/docs/generate-content/function-calling?authuser=6
+  https://ai.google.dev/gemini-api/docs/generate-content/function-calling
 - Ollama: structured outputs (Cloud limitation) —
   https://docs.ollama.com/capabilities/structured-outputs
 - Ollama: API introduction (local vs Cloud base URLs/auth) —
@@ -1045,3 +1163,9 @@ Claude Managed Agents pricing/ZDR status; Mistral managed-agent and
 guardrail details; other hosted providers/gateways and local runtimes
 (scoped out in §9); OTel GenAI conventions exact attribute names
 (Development status — pin and read the pinned version).
+- Wider provider set and platform specifics (23 Dec 2026): official docs of
+  Azure OpenAI/Microsoft Foundry, Amazon Bedrock, Google Vertex AI, Cohere,
+  xAI, DeepSeek, Groq, Together AI, Fireworks AI, OpenRouter, Hugging Face
+  Inference Providers, Cloudflare Workers AI, LM Studio, llama.cpp,
+  Cerebras, and SambaNova. Base URLs and behaviour notes in §9-§10 are only
+  what those docs stated on that date; anything else is marked check docs.

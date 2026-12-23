@@ -89,12 +89,15 @@ def test_metrics_count_requests_by_value(client):
 
 
 def test_metrics_count_errors_by_value(client, monkeypatch):
-    monkeypatch.setenv("PROVIDER", "unknown-provider")
     before = client.get("/metrics").text
     before_errors = metric_value(before, "agent_errors_total", endpoint="run") or 0
+    monkeypatch.setenv("PROVIDER", "unknown-provider")
     response = client.post("/run", json={"input": "hello"})
-    # Unknown provider is a configuration error: fail closed with 503.
+    # Unknown provider is a configuration error: fail closed with 503,
+    # and /metrics fails closed too while the config is bogus.
     assert response.status_code == 503
+    assert client.get("/metrics").status_code == 503
+    monkeypatch.setenv("PROVIDER", "mock")
     after = client.get("/metrics").text
     after_errors = metric_value(after, "agent_errors_total", endpoint="run")
     assert after_errors is not None and after_errors - before_errors == 1

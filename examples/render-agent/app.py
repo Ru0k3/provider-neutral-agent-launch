@@ -8,6 +8,16 @@ An async rewrite would add a dependency and complexity for no contract gain.
 System-prompt note: ``system`` in a request is caller-controlled. Treat it as
 untrusted input, exactly like ``input``. Never put secrets, keys, or private
 instructions in it; anything there can be overridden or extracted by callers.
+
+Trust boundary: X-User-ID is a caller-supplied label, not authentication.
+Only a trusted gateway that strips/sets it from a verified identity may
+expose it; otherwise any key holder can name another subject. Approval of
+side-effecting tools is by tool name in this example; the approval callback
+receives the exact arguments and production code should bind approval to
+the exact payload. BASE_URL is operator config: metadata/link-local targets
+are blocked, but private https endpoints are allowed for VPC deployments,
+so operators must not point it at internal services. DNS rebinding is not
+checked.
 """
 
 import hashlib
@@ -52,7 +62,7 @@ _MODEL_ENV = {"gemini": "GEMINI_MODEL", "claude": "CLAUDE_MODEL", "ollama": "OLL
 _MODEL_DEFAULT = {"gemini": "gemini-3.8-flash", "claude": "claude-sonnet-5-6",
                   "ollama": "gemma4:e4b", "openai_compatible": "local-model", "mock": "mock"}
 _METADATA_HOSTS = {"metadata.google.internal", "metadata", "instance-data"}
-_COMPOSE_HOSTS = {"ollama", "redis", "host.docker.internal"}
+_COMPOSE_HOSTS = {"ollama", "host.docker.internal"}
 
 
 # ---------------------------------------------------------------- errors
@@ -129,6 +139,8 @@ def _provider() -> str:
 
 
 def _model(provider: str) -> str:
+    if provider not in _MODEL_DEFAULT:
+        raise ValueError(f"Unsupported PROVIDER: {provider}")
     env_name = _MODEL_ENV.get(provider)
     model = (os.getenv(env_name) if env_name else None) or os.getenv("MODEL") or _MODEL_DEFAULT[provider]
     if len(model) > 200 or any(ord(c) < 32 for c in model):
@@ -138,7 +150,7 @@ def _model(provider: str) -> str:
 
 def _require_env(name: str) -> str:
     value = os.getenv(name)
-    if not value:
+    if not value or not value.strip():
         raise ConfigError(f"{name} is not configured")
     return value
 
@@ -176,21 +188,35 @@ def _api_keys() -> dict[str, str]:
 def validate_base_url(url: str) -> str:
     """https everywhere except loopback / compose service hosts; no metadata."""
     parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme not in {"https", "http"} or not host or parsed.username or parsed.password or parsed.fragment:
+    host = (parsed.hostname or "").lower().removesuffix(".")
+    if (parsed.scheme not in {"https", "http"} or not host or parsed.username
+            or parsed.password or parsed.fragment or parsed.query):
         raise ConfigError("BASE_URL is invalid")
+    if re.fullmatch(r"[0-9.]+|0[xX][0-9a-fA-F]+", host):
+        # Decimal/octal/hex IP spellings bypass ipaddress checks; only the
+        # canonical dotted-quad / IPv6 forms parsed below are allowed.
+        try:
+            ipaddress.IPv4Address(host)
+        except ValueError as exc:
+            raise ConfigError("BASE_URL is invalid") from exc
+    try:
+        _ = parsed.port  # raises on a non-numeric or out-of-range port
+    except ValueError as exc:
+        raise ConfigError("BASE_URL is invalid") from exc
     if host in _METADATA_HOSTS:
         raise ConfigError("BASE_URL must not point at a metadata endpoint")
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip is not None and (ip.is_link_local or ip.is_multicast or ip.is_unspecified
-                           or str(ip) in {"100.100.100.200", "fd00:ec2::254"}):
+    effective = getattr(ip, "ipv4_mapped", None) or ip  # ::ffff:a.b.c.d is that IPv4
+    if effective is not None and (effective.is_link_local or effective.is_multicast
+                                  or effective.is_unspecified
+                                  or str(effective) in {"100.100.100.200", "fd00:ec2::254"}):
         raise ConfigError("BASE_URL must not point at a metadata/link-local address")
     if parsed.scheme == "http":
-        loopback = host == "localhost" or (ip is not None and ip.is_loopback)
-        compose = host in _COMPOSE_HOSTS or "." not in host  # single-label compose service name
+        loopback = host == "localhost" or (effective is not None and effective.is_loopback)
+        compose = host in _COMPOSE_HOSTS  # exact names only, not any intranet host
         if not (loopback or compose):
             raise ConfigError("BASE_URL must use https except for loopback/compose hosts")
     return url.rstrip("/")
@@ -212,6 +238,12 @@ def validate_config() -> None:
     _env_float("REQUEST_TIMEOUT_SECONDS", 60.0, 1.0, 600.0)
     _env_float("TOTAL_DEADLINE_SECONDS", 120.0, 5.0, 900.0)
     _env_int("MAX_CONCURRENCY", 8, 1, 256)
+    _env_int("MAX_TOOL_ROUNDS", 4, 0, 8)
+    _env_int("MAX_OUTPUT_CHARS", 64000, 100, 1000000)
+    _env_int("MAX_HISTORY_CHARS", 64000, 1000, 1000000)
+    _env_int("MAX_RESPONSE_BYTES", 1000000, 1024, 50000000)
+    _env_int("MAX_LOCAL_CONVERSATIONS", 1000, 10, 100000)
+    _env_int("FAILED_AUTH_LIMIT_PER_MINUTE", 20, 1, 10000)
     if os.getenv("BASE_URL"):
         validate_base_url(os.environ["BASE_URL"])
     if os.getenv("REDIS_URL"):
@@ -231,10 +263,10 @@ def _redis_client() -> Any | None:
         return None
     with _redis_lock:
         if _redis_cache.get("url") != url:
-            _redis_cache["url"] = url
-            _redis_cache["client"] = redis.Redis.from_url(
+            client = redis.Redis.from_url(
                 url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2,
                 health_check_interval=30)
+            _redis_cache.update(url=url, client=client)  # only after success
         return _redis_cache["client"]
 
 
@@ -256,6 +288,8 @@ def _normalize_history(history: Any) -> list[dict[str, Any]]:
 
 
 def _trim_history(items: list[dict[str, Any]], max_turns: int) -> list[dict[str, Any]]:
+    if max_turns <= 0:
+        return []
     items = items[-(max_turns * 2):]
     max_chars = _env_int("MAX_HISTORY_CHARS", 64000, 1000, 1000000)
     while len(items) > 2 and sum(len(i.get("content", "")) for i in items) > max_chars:
@@ -277,7 +311,8 @@ class ConversationStore:
         return _redis_client()
 
     def _key(self, tenant: str, subject: str, conversation_id: str) -> str:
-        digest = hashlib.sha256(f"{tenant}:{subject}:{conversation_id}".encode()).hexdigest()
+        parts = "".join(f"{len(part)}:{part}" for part in (tenant, subject, conversation_id))
+        digest = hashlib.sha256(parts.encode()).hexdigest()
         return f"agent:conversation:{digest}"
 
     def get(self, tenant: str, conversation_id: str | None, subject: str = "default") -> list[dict[str, Any]]:
@@ -296,15 +331,16 @@ class ConversationStore:
             except (json.JSONDecodeError, TypeError):
                 return []  # corrupt stored value: start fresh, never crash
         with self._lock:
-            return [dict(i) for i in self._local.get((tenant, subject, conversation_id), [])]
+            return [{**i, "content": i.get("content", "")[:32000]}
+                    for i in self._local.get((tenant, subject, conversation_id), [])]
 
     def append(self, tenant: str, conversation_id: str | None, user_input: str,
                assistant_output: str, subject: str = "default", replace: bool = False) -> None:
         """Atomic append: lock locally, WATCH/MULTI in Redis. Raises DependencyError."""
         if not conversation_id:
             return
-        new_items = [{"type": "text", "role": "user", "content": user_input},
-                     {"type": "text", "role": "assistant", "content": assistant_output}]
+        new_items = [{"type": "text", "role": "user", "content": user_input[:32000]},
+                     {"type": "text", "role": "assistant", "content": assistant_output[:32000]}]
         client = self._redis
         if client:
             key = self._key(tenant, subject, conversation_id)
@@ -314,7 +350,10 @@ class ConversationStore:
                         try:
                             pipe.watch(key)
                             raw = None if replace else pipe.get(key)
-                            history = _normalize_history(json.loads(raw)) if raw else []
+                            try:
+                                history = _normalize_history(json.loads(raw)) if raw else []
+                            except (json.JSONDecodeError, TypeError):
+                                history = []  # corrupt stored value: start fresh
                             history = _trim_history(history + new_items, self.max_turns)
                             pipe.multi()
                             pipe.set(key, json.dumps(history), ex=self.ttl)
@@ -367,7 +406,10 @@ class RateLimiter:
         if client:
             try:
                 if not record:
-                    return int(client.get(redis_key) or 0)
+                    try:
+                        return int(client.get(redis_key) or 0)
+                    except (TypeError, ValueError) as exc:
+                        raise DependencyError("rate limiter unavailable") from exc
                 with client.pipeline() as pipe:
                     pipe.incr(redis_key)
                     pipe.expire(redis_key, 61)
@@ -455,6 +497,96 @@ register_tool("demo_delete", {"type": "object", "properties": {"target": {"type"
               description="Demo side-effecting tool (denied without approval)")
 
 
+def _validate_instance(value: Any, schema: Any) -> bool:
+    """Small JSON-Schema subset check for tool args and structured output.
+
+    Covers type/const/enum, object required/properties/additionalProperties,
+    array items/prefixItems and size bounds, string length/pattern, numeric
+    bounds, and anyOf/oneOf/allOf/not. Unknown keywords are ignored, so a
+    schema using them still needs provider-side strict mode; this check is
+    the floor that stops wrong-shaped data reaching handlers/callers.
+    """
+    if isinstance(schema, bool):
+        return schema
+    if not isinstance(schema, dict):
+        return True
+    if "const" in schema and value != schema["const"]:
+        return False
+    if "enum" in schema and value not in schema["enum"]:
+        return False
+    declared = schema.get("type")
+    if declared is not None:
+        names = declared if isinstance(declared, list) else [declared]
+        checks = {"object": lambda v: isinstance(v, dict),
+                  "array": lambda v: isinstance(v, list),
+                  "string": lambda v: isinstance(v, str),
+                  "boolean": lambda v: isinstance(v, bool),
+                  "null": lambda v: v is None,
+                  "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+                  "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)}
+        if not any(name in checks and checks[name](value) for name in names):
+            return False
+    if isinstance(value, dict):
+        required = schema.get("required", [])
+        if not isinstance(required, list) or any(key not in value for key in required):
+            return False
+        properties = _as_dict(schema.get("properties"))
+        for key, subschema in properties.items():
+            if key in value and not _validate_instance(value[key], subschema):
+                return False
+        additional = schema.get("additionalProperties", True)
+        for key, item in value.items():
+            if key not in properties and not _validate_instance(item, additional):
+                return False
+    if isinstance(value, list):
+        min_items = schema.get("minItems", 0)
+        max_items = schema.get("maxItems", 1 << 30)
+        if not isinstance(min_items, int) or not isinstance(max_items, int):
+            return False
+        if len(value) < min_items or len(value) > max_items:
+            return False
+        for item, subschema in zip(value, schema.get("prefixItems", []), strict=False):
+            if not _validate_instance(item, subschema):
+                return False
+        if "items" in schema and not all(_validate_instance(i, schema["items"]) for i in value):
+            return False
+    if isinstance(value, str):
+        min_len = schema.get("minLength", 0)
+        max_len = schema.get("maxLength", 1 << 30)
+        if not isinstance(min_len, int) or not isinstance(max_len, int):
+            return False
+        if len(value) < min_len or len(value) > max_len:
+            return False
+        if "pattern" in schema:
+            pattern = schema["pattern"]
+            if not isinstance(pattern, str) or len(pattern) > 200:
+                return False
+            try:
+                if not re.search(pattern, value):
+                    return False
+            except re.error:
+                return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value < schema.get("minimum", -float("inf")) or value > schema.get("maximum", float("inf")):
+            return False
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            return False
+        if "exclusiveMaximum" in schema and value >= schema["exclusiveMaximum"]:
+            return False
+    for keyword in ("anyOf", "oneOf", "allOf"):
+        if keyword in schema and not isinstance(schema[keyword], list):
+            return False
+    if "anyOf" in schema and not any(_validate_instance(value, sub) for sub in schema["anyOf"]):
+        return False
+    if "oneOf" in schema and sum(_validate_instance(value, sub) for sub in schema["oneOf"]) != 1:
+        return False
+    if "allOf" in schema and not all(_validate_instance(value, sub) for sub in schema["allOf"]):
+        return False
+    if "not" in schema and _validate_instance(value, schema["not"]):
+        return False
+    return True
+
+
 def _execute_tool(name: str, args: Any, approved: set[str] | None) -> tuple[str, dict[str, Any]]:
     """Returns (result_text_for_model, tool_event). Never raises, never leaks."""
     if not isinstance(args, dict):
@@ -464,6 +596,9 @@ def _execute_tool(name: str, args: Any, approved: set[str] | None) -> tuple[str,
     if tool is None:
         event.update(status="error", result="unknown tool")
         return "unknown tool", event
+    if not _validate_instance(args, tool.schema):
+        event.update(status="error", result="invalid tool arguments")
+        return "invalid tool arguments", event
     if tool.side_effecting:
         allowed = name in (approved or set())
         if not allowed and _approval_callback is not None:
@@ -856,13 +991,19 @@ def _mock_structured(schema: dict[str, Any], seed_text: str) -> str:
     def build(node: Any) -> Any:
         if not isinstance(node, dict):
             return seed_text
+        if "const" in node:
+            return node["const"]
+        if node.get("enum"):
+            return node["enum"][0]
         kind = node.get("type")
         if kind == "object" or "properties" in node:
             return {k: build(v) for k, v in _as_dict(node.get("properties")).items()}
         if kind == "array":
-            return []
+            count = node.get("minItems", 0)
+            count = min(count, 100) if isinstance(count, int) else 0
+            return [build(node.get("items", {})) for _ in range(count)]
         if kind in {"integer", "number"}:
-            return 0
+            return node.get("minimum", 0)
         if kind == "boolean":
             return True
         return seed_text
@@ -892,6 +1033,18 @@ def _mock_reply(user_input: str, history: list[dict[str, Any]], tools: list[Tool
 
 
 # ---------------------------------------------------------------- run / resume
+_FINISH_REASONS = {"stop": "stop", "end_turn": "stop", "max_tokens": "length",
+                   "length": "length", "tool_use": "tool_calls",
+                   "tool_calls": "tool_calls", "function_call": "tool_calls"}
+
+
+def _neutral_finish(reason: str | None) -> str | None:
+    """One vocabulary for callers: stop / length / tool_calls / provider word."""
+    if not reason:
+        return None
+    return _FINISH_REASONS.get(reason.lower(), reason.lower())
+
+
 def run_agent(user_input: str, system: str, history: list[dict[str, Any]] | None = None,
               output_schema: dict[str, Any] | None = None, tools: list[str] | None = None,
               approved_tools: set[str] | None = None, deadline: float | None = None) -> AgentResult:
@@ -902,7 +1055,7 @@ def run_agent(user_input: str, system: str, history: list[dict[str, Any]] | None
     if provider == "mock":
         result = _mock_reply(user_input, history or [], selected, output_schema, approved_tools)
     else:
-        deadline = deadline or _deadline()
+        deadline = deadline if deadline is not None else _deadline()
         usage: dict[str, int] = {}
         tool_events: list[dict[str, Any]] = []
         reply = _ProviderReply()
@@ -916,24 +1069,33 @@ def run_agent(user_input: str, system: str, history: list[dict[str, Any]] | None
                     tool_events.append({"name": reply.tool_calls[0]["name"], "status": "error",
                                         "result": "tool round limit reached"})
                 break
-            for call in reply.tool_calls:
-                result_text, event = _execute_tool(call["name"], call["args"], approved_tools)
+            for call in reply.tool_calls[:16]:  # cap executions per round
+                if call["name"] not in {t.name for t in selected}:
+                    # Provider named a tool the caller never offered: never run it.
+                    result_text = "tool not selected" if call["name"] in TOOLS else "unknown tool"
+                    event = {"name": call["name"], "args": call["args"],
+                             "status": "error", "result": result_text}
+                else:
+                    result_text, event = _execute_tool(call["name"], call["args"], approved_tools)
                 tool_events.append(event)
                 items.append({"type": "tool_call", "id": call.get("id"),
                               "name": call["name"], "args": call["args"]})
                 items.append({"type": "tool_result", "id": call.get("id"),
                               "name": call["name"], "content": result_text})
         result = AgentResult(output=reply.text, provider=provider, model=_model(provider),
-                             usage=usage, tool_events=tool_events, finish_reason=reply.finish_reason)
+                             usage=usage, tool_events=tool_events, finish_reason=_neutral_finish(reply.finish_reason))
     cap = _env_int("MAX_OUTPUT_CHARS", 64000, 100, 1000000)
     if len(result.output) > cap:
         result.output = result.output[:cap]
         result.warnings.append("output_truncated")
     if output_schema:
         try:
-            result.structured_output = json.loads(result.output)
+            parsed = json.loads(result.output)
         except json.JSONDecodeError as exc:
             raise StructuredOutputError("provider returned invalid structured output") from exc
+        if not _validate_instance(parsed, output_schema):
+            raise StructuredOutputError("provider returned invalid structured output")
+        result.structured_output = parsed
     return result
 
 
@@ -990,6 +1152,8 @@ def _stream_payload(provider: str, system: str, items: list[dict[str, Any]],
             payload["tools"] = _tool_declarations(provider, tools)
         headers = {"Authorization": f"Bearer {os.environ['OLLAMA_API_KEY']}"} if os.getenv("OLLAMA_API_KEY") else {}
         return _request(f"{_base_url('http://localhost:11434/api')}/chat", payload, headers, deadline)
+    if provider != "openai_compatible":
+        raise ValueError(f"Unsupported PROVIDER: {provider}")
     payload = {"model": model, "max_tokens": max_tokens, "stream": True,
                "stream_options": {"include_usage": True},
                "messages": [{"role": "system", "content": system}] + _provider_messages(items, provider)}
@@ -1006,13 +1170,16 @@ def _stream_payload(provider: str, system: str, items: list[dict[str, Any]],
 def _parse_sse_lines(lines: Iterator[bytes], provider: str) -> Iterator[dict[str, Any]]:
     """Defensive SSE parsing: malformed lines become error events, never crashes,
     and thinking/refusal/tool content is never emitted as answer text."""
+    done_seen = False
     for raw in lines:
         line = raw.decode("utf-8", "replace").strip() if isinstance(raw, (bytes, bytearray)) else str(raw).strip()
         if not line or not line.startswith("data:"):
             continue
         data = line[5:].strip()
         if data == "[DONE]":
-            yield _event(done=True)
+            if not done_seen:
+                done_seen = True
+                yield _event(done=True)
             continue
         try:
             payload = json.loads(data)
@@ -1149,9 +1316,12 @@ def stream_agent(user_input: str, system: str, history: list[dict[str, Any]] | N
             text = event.get("text", "")
             if text:
                 if emitted >= cap:
-                    continue
-                event = {**event, "text": text[:cap - emitted]}
-                emitted += len(event["text"])
+                    if not (event.get("done") or event.get("usage")):
+                        continue
+                    event = {**event, "text": ""}  # keep done/usage, drop text
+                else:
+                    event = {**event, "text": text[:cap - emitted]}
+                    emitted += len(event["text"])
             yield event
 
     if provider == "mock":
@@ -1163,7 +1333,7 @@ def stream_agent(user_input: str, system: str, history: list[dict[str, Any]] | N
                           for i, word in enumerate(words))
         yield _event(done=True, usage=result.usage)
         return
-    deadline = deadline or _deadline()
+    deadline = deadline if deadline is not None else _deadline()
     with _stream_payload(provider, system, items, selected, output_schema, deadline) as response:
         if provider == "ollama":
             def ollama_events() -> Iterator[dict[str, Any]]:
@@ -1263,7 +1433,12 @@ def _authenticate(request: FastAPIRequest, rate_limit: bool = True) -> AuthConte
     subject = _subject(request)
     if rate_limit:
         try:
-            allowed, retry_after = rate_limiter.allow(f"{tenant}:{subject}")
+            # Tenant+IP bucket first: rotating the caller-supplied X-User-ID
+            # must not reset the limit. Subject bucket is additional.
+            allowed, retry_after = rate_limiter.allow(f"{tenant}:{_client_ip(request)}")
+            if allowed:
+                allowed, retry_after = rate_limiter.allow(
+                    f"{tenant}:{subject}:{_client_ip(request)}")
         except DependencyError as exc:
             raise HTTPException(status_code=503, detail="service unavailable") from exc
         if not allowed:
@@ -1289,10 +1464,16 @@ class RunRequest(BaseModel):
 
 @app.middleware("http")
 async def _security_headers(request: FastAPIRequest, call_next):  # noqa: ANN001, ANN202
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > 262144:
+        return Response(content='{"detail":"request too large"}', status_code=413,
+                        media_type="application/json")
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
     return response
 
 
@@ -1320,6 +1501,30 @@ def _check_schema(node: Any, depth: int = 0) -> bool:
         names = declared if isinstance(declared, list) else [declared]
         if not names or any(name not in _SCHEMA_TYPES for name in names):
             return False
+    required = node.get("required")
+    if required is not None and not (isinstance(required, list)
+                                     and all(isinstance(k, str) for k in required)):
+        return False
+    for keyword in ("minLength", "maxLength", "minItems", "maxItems"):
+        bound = node.get(keyword)
+        if bound is not None and not (isinstance(bound, int) and not isinstance(bound, bool)
+                                      and 0 <= bound <= 100000):
+            return False
+    pattern = node.get("pattern")
+    if pattern is not None:
+        if not isinstance(pattern, str) or len(pattern) > 200:
+            return False
+        try:
+            re.compile(pattern)
+        except re.error:
+            return False
+    if "enum" in node and not isinstance(node["enum"], list):
+        return False
+    for keyword in ("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"):
+        bound = node.get(keyword)
+        if bound is not None and not (isinstance(bound, (int, float))
+                                      and not isinstance(bound, bool)):
+            return False
     for key in ("properties", "patternProperties", "$defs", "definitions"):
         subs = node.get(key)
         if isinstance(subs, dict) and not all(_check_schema(v, depth + 1) for v in subs.values()):
@@ -1329,7 +1534,8 @@ def _check_schema(node: Any, depth: int = 0) -> bool:
             return False
     for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
         subs = node.get(key)
-        if isinstance(subs, list) and not all(_check_schema(v, depth + 1) for v in subs):
+        if subs is not None and not (isinstance(subs, list)
+                                     and all(_check_schema(v, depth + 1) for v in subs)):
             return False
     return True
 
@@ -1373,9 +1579,11 @@ def health() -> dict[str, str]:
 def metrics(request: FastAPIRequest) -> Response:
     try:
         required = _env_bool("REQUIRE_API_KEY")
-    except ConfigError as exc:
+        keys = _api_keys()
+        provider = _provider()
+    except (ConfigError, ValueError) as exc:
         raise HTTPException(status_code=503, detail="service misconfigured") from exc
-    if required:
+    if required or keys or provider != "mock":
         _authenticate(request, rate_limit=False)
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
@@ -1404,6 +1612,7 @@ def run(request: FastAPIRequest, payload: RunRequest) -> dict[str, Any]:
         raise
     semaphore = _concurrency()
     if not semaphore.acquire(timeout=5):
+        _record_request("run", started, "error")
         raise HTTPException(status_code=503, detail="service busy", headers={"Retry-After": "5"})
     try:
         result = run_agent(payload.input, payload.system, history,
@@ -1461,7 +1670,9 @@ def stream(request: FastAPIRequest, payload: RunRequest) -> StreamingResponse:
                     yield text
             output = "".join(parts)
             if payload.output_schema:
-                json.loads(output)  # invalid structured stream -> fixed error marker
+                parsed = json.loads(output)
+                if not _validate_instance(parsed, payload.output_schema):
+                    raise StructuredOutputError("streamed output failed schema validation")
             _persist(auth, payload, output)
             _record_usage(_provider(), usage)
             _record_request("stream", started)

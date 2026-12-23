@@ -23,7 +23,7 @@ labels: bug
 
 ## Environment
 
-- Skill version (frontmatter `version`):
+- Skill version (frontmatter `metadata.version`):
 - Provider and model (verify the model ID, do not guess):
 - Host / runtime:
 - Python version (service issues):
