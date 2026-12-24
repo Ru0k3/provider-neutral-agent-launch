@@ -49,7 +49,6 @@ dist/
 .coverage.*
 coverage.xml
 htmlcov/
-benchmark-results*.json
 loadtest/results*.csv
 *.locust.csv
 

@@ -1,4 +1,4 @@
-"""Tests for scripts/validate_build_sheet.py (and its canonical copy).
+"""Tests for provider-neutral-agent-launch/scripts/validate_build_sheet.py.
 
 The validator accepts the provider-adapters.md section 13 sheet, the
 SKILL.md section 16 record, or a merge of both; a sheet must complete
@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "validate_build_sheet.py"
-CANONICAL = ROOT / "provider-neutral-agent-launch" / "scripts" / "validate_build_sheet.py"
+SCRIPT = ROOT / "provider-neutral-agent-launch" / "scripts" / "validate_build_sheet.py"
 
 
 def _load_module():
@@ -154,10 +153,9 @@ def test_unknown_extra_fields_allowed():
     assert validator.validate(sheet) == []
 
 
-def test_canonical_copy_byte_identical_and_runnable(tmp_path):
-    assert CANONICAL.read_bytes() == SCRIPT.read_bytes()
+def test_script_runnable_as_cli(tmp_path):
     result = subprocess.run(
-        [sys.executable, str(CANONICAL), str(write_sheet(tmp_path, s16_sheet()))],
+        [sys.executable, str(SCRIPT), str(write_sheet(tmp_path, s16_sheet()))],
         capture_output=True,
         text=True,
         timeout=30,

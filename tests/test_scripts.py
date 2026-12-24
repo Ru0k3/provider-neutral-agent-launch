@@ -1,7 +1,7 @@
-"""Helper scripts: key hashing, offline contract checks, benchmark config.
+"""Helper scripts: key hashing and offline contract checks.
 
 Scripts are exercised the way a user runs them (subprocess for the CLI
-tools, import for the benchmark's pure helpers) with no network access.
+tools) with no network access.
 """
 
 import hashlib
@@ -64,26 +64,3 @@ def test_contract_payloads_carry_schema_and_tool():
         text = str(payload)
         assert "get_weather" in text
         assert "answer" in text
-
-
-def test_benchmark_configured_gating(monkeypatch):
-    benchmark = load_module("benchmark_providers", "scripts/benchmark_providers.py")
-    assert benchmark.configured("mock") is True
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("BASE_URL", raising=False)
-    monkeypatch.delenv("OLLAMA_BENCHMARK", raising=False)
-    assert benchmark.configured("gemini") is False
-    assert benchmark.configured("claude") is False
-    assert benchmark.configured("nonsense") is False
-    monkeypatch.setenv("GEMINI_API_KEY", "k")
-    assert benchmark.configured("gemini") is True
-
-
-def test_benchmark_mock_run_once(monkeypatch):
-    benchmark = load_module("benchmark_providers", "scripts/benchmark_providers.py")
-    monkeypatch.setenv("PROVIDER", "mock")
-    result = benchmark.run_once("mock", "hello benchmark", 1)
-    assert result.status == "ok"
-    assert result.output_chars > 0
-    assert result.total_latency_ms is not None and result.total_latency_ms >= 0

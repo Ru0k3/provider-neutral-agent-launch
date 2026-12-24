@@ -7,7 +7,7 @@ repos:
     hooks:
       - id: ruff
         args: [--fix]
-        files: ^(tests|scripts|examples)/
+        files: ^(tests|scripts|examples|provider-neutral-agent-launch/scripts)/
       - id: ruff-format
         files: ^tests/
   - repo: https://github.com/gitleaks/gitleaks

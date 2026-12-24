@@ -333,10 +333,8 @@ def test_every_named_reference_file_exists(cases):
         # a grader at a file that does not exist.
         named |= set(re.findall(r"references/[a-z0-9-]+\.md", case_text(case)))
         for ref in named:
-            assert (ROOT / ref).is_file(), f"{case['id']}: missing {ref}"
-            if ref.startswith("references/"):
-                canonical = ROOT / "provider-neutral-agent-launch" / ref
-                assert canonical.is_file(), f"{case['id']}: missing canonical {ref}"
+            path = ROOT / "provider-neutral-agent-launch" / ref if ref.startswith("references/") else ROOT / ref
+            assert path.is_file(), f"{case['id']}: missing {ref}"
 
 
 def _skill_description():

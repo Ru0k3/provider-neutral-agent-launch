@@ -59,8 +59,12 @@ evals tell you whether the switch helped or hurt.
 - An example app: a small FastAPI reference service that runs with a mock
   provider and no keys, so you can try the contract before spending
   anything. It is a reference, not a turnkey production system.
-- Tests and CI: 1,509 passing tests, 97% branch coverage on the example
-  service and 95% including the helper scripts.
+- Tests and CI: 1,436 passing tests, 97% branch coverage on the example
+  service and 95% including helper scripts.
+- Proof it gets used: the first agent created with this skill is
+  [daily-industry-briefing-agent](https://github.com/Ru0k3/daily-industry-briefing-agent)
+  (built Sep 2026; scheduled industry briefing with PDF Gmail delivery —
+  secrets pending, and its workflow skips cleanly until they are set).
 
 ## Descriptions
 
@@ -97,7 +101,7 @@ begin disabled, mocked, or dry-run, and go live only behind an approval
 gate bound to the exact payload. Evals give you a pass rate instead of a
 feeling, and the example app — a small FastAPI service that runs on a mock
 provider with no keys — proves the neutral contract in code before you
-spend anything. The suite is 1,509 passing tests at 97% branch coverage on the example service.
+spend anything. The suite is 1,436 passing tests at 97% branch coverage on the example service (95% including scripts).
 
 It is for founders, indie hackers, developers, and teams launching,
 migrating, hardening, or scheduling an agent. It is not for one-off

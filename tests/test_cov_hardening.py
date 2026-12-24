@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("validate_build_sheet", ROOT / "scripts" / "validate_build_sheet.py")
+spec = importlib.util.spec_from_file_location(
+    "validate_build_sheet", ROOT / "provider-neutral-agent-launch" / "scripts" / "validate_build_sheet.py"
+)
 validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(validator)
 

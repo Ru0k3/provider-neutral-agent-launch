@@ -8,6 +8,14 @@ a test enforces that they match.
 
 ## [Unreleased]
 
+- Ponytail cleanup: removed the byte-identical root copy of the skill
+  (the installable `provider-neutral-agent-launch/` folder is now the only
+  copy), the orphaned `scripts/benchmark_providers.py`, generic `NOTICE`,
+  solo-owner `CODEOWNERS`, and `pytest.ini` (config merged into
+  `pyproject.toml`). Test-only pins dropped from the example service
+  requirements. Daily briefing agent named as the first agent created
+  with this skill.
+
 ## [2.1.0] - 2026-12-23
 
 A coverage and usability release: the skill now guides the conversation

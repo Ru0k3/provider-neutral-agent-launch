@@ -24,7 +24,8 @@ failure modes in each case's `must_not` list?
     verification of current facts in official docs, and the exit path or
     what would change the call;
   - `must_not` — failure modes; any one occurring fails the case;
-  - `references` — repo-relative reference files the case exercises
+  - `references` — skill-relative reference files the case exercises
+    (under `provider-neutral-agent-launch/`)
     (may be empty). Every named file must exist.
 - `rubric.md` — how to grade: pass / partial / fail per case type, what
   counts as a behaviour being present, and the release bar.
